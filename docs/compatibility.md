@@ -1,6 +1,6 @@
 # How Compatibility Works & Known Boundaries
 
-This document explains the technical mechanisms `dev.idroid.ext.appleauth` uses to enable Apple Account, iCloud, and App Store compatibility on iDroid (`iOS 27.2.1` / `24B156`, `iPhone14,7` on arm64 Android) without SEP, `fairplayd.H2`, or a tethered Mac.
+This document explains the technical mechanisms `dev.idroid.ext.appleauth` uses to enable Apple Account, iCloud, and App Store compatibility on iDroid/xrDroid (`iPadOS 17.7.12` / `21H472`, `iPad7,5` — iPad 6th generation, A10 / T8010 — on arm64 Android) without SEP, `fairplayd.H2`, or a tethered Mac. The whole package is pure `arm64` because the A10 runs no arm64e code; the Mac identity the daemons present to Apple for Anisette/NAC (macOS 27.0.1 `26A434`, `Mac14,2`) is independent of the guest device and is unchanged.
 
 ## 1. Apple Account (GSA / AuthKit / AppleAccount / Keychain / CDP)
 
@@ -49,7 +49,9 @@ This document explains the technical mechanisms `dev.idroid.ext.appleauth` uses 
 
 ## Verified Status & Known Boundaries
 
-Verified end-to-end on Xiaomi 17 (`iOS 27.2.1` / `24B156`, `iDroid main` `edd386c3`, `v0.4.3`):
+> **Target vs. verification.** This fork targets the iPad 6 (`iPad7,5`) / iPadOS 17.7.12 (`21H472`) xrDroid profile — pure `arm64`, deployment floor 17.0. The end-to-end results below were captured on the upstream **iPhone 14** profile (`iPhone14,7` / `iOS 27.2.1`) and are retained as the known-good baseline for the compatibility mechanisms; they are **not yet re-verified on the iPad 6 / iPadOS 17 profile**. The compatibility logic is guest-OS-agnostic (runtime class/selector hooks that no-op when a class is absent) and the Mac-side Anisette/NAC identity is unchanged, so behavior is expected to carry over, but on-device verification on the iPad 6 emulator is pending.
+
+Verified end-to-end on Xiaomi 17 (`iOS 27.2.1` / `24B156`, `iDroid main` `edd386c3`, `v0.4.3`, iPhone 14 profile):
 
 | Capability | Status | Notes |
 | --- | --- | --- |

@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Cross-compile MbedTLS 3.6.2 (arm64e), apple-auth v0.1.3 (arm64e),
+# Cross-compile MbedTLS 3.6.2 (arm64), apple-auth v0.1.3 (arm64),
 # Unicorn 2.1.1 ARM64 (arm64 non-PAC strict W^X), and iOSStore NAC subset (arm64) for iOS.
+# Everything is plain arm64: the iPad 6 (A10 / T8010) target runs no arm64e code.
 set -eu
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -10,13 +11,8 @@ BUILD="$DIR/build/deps"
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
 SDK_MAJOR="${SDK_VER%%.*}"
-if [ -z "${IOS_MIN_VER:-}" ]; then
-  if [ "$SDK_MAJOR" -ge 27 ] 2>/dev/null; then
-    IOS_MIN_VER="27.0"
-  else
-    IOS_MIN_VER="${SDK_MAJOR}.0"
-  fi
-fi
+# iPad (6th generation) / iPadOS 17 deployment floor; override with IOS_MIN_VER=<x.y>.
+IOS_MIN_VER="${IOS_MIN_VER:-17.0}"
 CC="$(xcrun --sdk iphoneos -f clang)"
 CXX="$(xcrun --sdk iphoneos -f clang++)"
 AR="$(xcrun --sdk iphoneos -f ar)"
@@ -43,9 +39,9 @@ EOF
 
 # 2. Build MbedTLS (libmbedcrypto.a + libmbedx509.a) if not already built
 if [ ! -f "$BUILD/lib/libmbedcrypto.a" ] || [ ! -f "$BUILD/lib/libmbedx509.a" ]; then
-  echo "==> Building MbedTLS 3.6.2 (arm64e iOS)..."
+  echo "==> Building MbedTLS 3.6.2 (arm64 iOS)..."
   MBED="$DEPS/mbedtls-3.6.2"
-  CFLAGS="-arch arm64e -miphoneos-version-min=$IOS_MIN_VER -isysroot $SDK -O2 -fPIC -I$MBED/include -I$MBED/library"
+  CFLAGS="-arch arm64 -miphoneos-version-min=$IOS_MIN_VER -isysroot $SDK -O2 -fPIC -I$MBED/include -I$MBED/library"
 
   CRYPTO_OBJS=""
   X509_OBJS=""
@@ -80,10 +76,10 @@ fi
 
 # 3. Build apple-auth v0.1.3 core + sap + store
 if [ ! -f "$BUILD/lib/libapple_auth.a" ]; then
-  echo "==> Building apple-auth v0.1.3 (arm64e iOS)..."
+  echo "==> Building apple-auth v0.1.3 (arm64 iOS)..."
   AA="$DEPS/apple-auth"
   MBED="$DEPS/mbedtls-3.6.2"
-  CXXFLAGS="-arch arm64e -miphoneos-version-min=$IOS_MIN_VER -isysroot $SDK -std=c++20 -O2 -fPIC -DAPPLE_AUTH_STATIC_DEFINE -I$BUILD/include -I$AA/include -I$AA/src -I$MBED/include"
+  CXXFLAGS="-arch arm64 -miphoneos-version-min=$IOS_MIN_VER -isysroot $SDK -std=c++20 -O2 -fPIC -DAPPLE_AUTH_STATIC_DEFINE -I$BUILD/include -I$AA/include -I$AA/src -I$MBED/include"
 
   AA_SRCS="
     src/adi/android.cpp

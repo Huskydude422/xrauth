@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- macOS with Xcode iOS SDK (`xcrun --sdk iphoneos --show-sdk-path`, targeting `iOS 27.0+`)
+- macOS with Xcode iOS SDK (`xcrun --sdk iphoneos --show-sdk-path`). The deployment floor is `iPadOS 17.0` (iPad 6 / A10, pure `arm64`); override with `IOS_MIN_VER=<x.y>`. Any recent iOS SDK works — binaries are built with an explicit `-miphoneos-version-min`, so a newer SDK still produces iPadOS-17-compatible `arm64` binaries.
 - `cmake`, `git`, `curl`, `python3` (optional: `ninja` for faster Unicorn builds)
 - `adb` (only required for deploying to a connected Android device with `./deploy.sh`)
 
@@ -19,12 +19,12 @@ Third-party sources are fetched and verified automatically by `./fetch_deps.sh` 
 
 ## Cross-Compilation (`./build_deps.sh`)
 
-`./build_deps.sh` caches static libraries under `build/deps/lib/`:
+`./build_deps.sh` caches static libraries under `build/deps/lib/`. Every library is pure `arm64` non-PAC — the iPad 6's A10 / T8010 loads no arm64e code:
 
-- **`arm64e`** (`-arch arm64e -miphoneos-version-min=27.0`):
+- **`-arch arm64 -miphoneos-version-min=17.0`**:
   - `libmbedcrypto.a`, `libmbedx509.a`
   - `libapple_auth.a`
-- **Pure `arm64` non-PAC** (`-target arm64-apple-ios27.0`):
+- **`-target arm64-apple-ios17.0`** (Unicorn's JIT needs an explicit arm64 target):
   - `libunicorn_arm64.a`: Patched in a temporary build directory to disable `USE_MAP_JIT`, shrink `DEFAULT_CODE_GEN_BUFFER_SIZE_1` to `32 MiB`, allocate `PROT_READ | PROT_WRITE`, and toggle `mprotect(RW <-> RX)` for strict W^X on iOS `arm64`. Verified with `lipo -info` to ensure no `arm64e` slice.
   - `libipa_nac_ios.a`: Compiled from the `iOSStore` `core`, `emu`, `assets`, and `sap` sources.
 
@@ -40,8 +40,8 @@ What `./build.sh` does:
 1. Reads `Version:` from `DEBIAN/control` (single source of truth, passed as `-DIDROID_PKG_VERSION`).
 2. Calls `./build_deps.sh` if static libraries are not yet cached.
 3. Compiles and ad-hoc signs (`codesign -f -s -`):
-   - `idroid-anisetted`, `TweakInject.dylib`, `AuthCompat.dylib`, `idroid-auth-selftest` (with `selftest.entitlements`) as `arm64e`
-   - `idroid-nacd` as pure `arm64` non-PAC
+   - `idroid-anisetted`, `TweakInject.dylib`, `AuthCompat.dylib`, `idroid-auth-selftest` (with `selftest.entitlements`) as pure `arm64`
+   - `idroid-nacd` as pure `arm64` non-PAC (`-target arm64-apple-ios17.0`)
 4. Copies static plists from `pkg/var/` and validates them with `plutil -lint`.
 5. Packs `out/dev.idroid.ext.appleauth_<Version>_iphoneos-arm64.deb`.
 
@@ -68,7 +68,7 @@ Building `.deb` packages, publishing GitHub Releases, and updating the Sileo APT
 
 - **`.github/workflows/release.yml`** (`macos-latest`):
   1. Triggered automatically on pushing a `v*` tag (e.g. `git tag v0.4.4 && git push origin v0.4.4`) or manually via **Actions → Build & Release → Run workflow** (with an optional build-only dry-run mode).
-  2. Verifies the tag matches `Version:` in `DEBIAN/control`, caches compiled `deps/` + `build/deps/`, runs `./build.sh`, checks `arm64` (`idroid-nacd`) vs `arm64e` architectures, and creates/updates the GitHub Release with the `.deb` asset.
+  2. Verifies the tag matches `Version:` in `DEBIAN/control`, caches compiled `deps/` + `build/deps/`, runs `./build.sh`, verifies every binary is pure `arm64` (no `arm64e` slice), and creates/updates the GitHub Release with the `.deb` asset.
   3. Automatically invokes `.github/workflows/sileo-repo.yml` to republish the Sileo repository to GitHub Pages.
 - **`.github/workflows/sileo-repo.yml`** (`ubuntu-latest`):
   - Downloads all `.deb` release assets, runs `scripts/build_sileo_repo.py` to generate `Packages`, `Packages.{gz,bz2,xz}`, `Release`, `index.html`, and Sileo Native Depictions (`repo/depiction/*.json`), and deploys to `https://iauth.cc/`.

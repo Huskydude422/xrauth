@@ -7,7 +7,7 @@ This document describes the runtime architecture, installed components, reposito
 ```mermaid
 flowchart LR
   subgraph HostIOS["Booted iOS Guest (iDroid / /var/jb)"]
-    LD["launchd"] --> ANISETTED["idroid-anisetted (arm64e)<br/>127.0.0.1:6969<br/>(apple-auth v0.1.3 + MbedTLS 3.6.2)"]
+    LD["launchd"] --> ANISETTED["idroid-anisetted (arm64)<br/>127.0.0.1:6969<br/>(apple-auth v0.1.3 + MbedTLS 3.6.2)"]
     LD --> NACD["idroid-nacd (arm64 non-PAC)<br/>127.0.0.1:19836<br/>(Unicorn ARM64 W^X + iOSStore NAC)"]
 
     ANISETTED <-->|"HTTPS (NSURLSession)"| APPLE["Apple Services<br/>gsa.apple.com / init,auth,buy.itunes.apple.com"]
@@ -33,14 +33,14 @@ flowchart LR
 
 | Installed Path | Source | Arch | Role |
 | --- | --- | --- | --- |
-| `/var/jb/usr/libexec/idroid-anisetted` | `src/idroid_anisetted.mm` | `arm64e` | Local HTTP daemon (`127.0.0.1:6969`) providing GSA ADI Anisette, Store AMD, per-DSID Store V1 MD, KBSYNC, and SAP-200 Mescal signing backed by `apple-auth` + MbedTLS. |
+| `/var/jb/usr/libexec/idroid-anisetted` | `src/idroid_anisetted.mm` | `arm64` | Local HTTP daemon (`127.0.0.1:6969`) providing GSA ADI Anisette, Store AMD, per-DSID Store V1 MD, KBSYNC, and SAP-200 Mescal signing backed by `apple-auth` + MbedTLS. |
 | `/var/jb/Library/LaunchDaemons/dev.idroid.ext.anisetted.plist` | `pkg/var/jb/Library/LaunchDaemons/...` | — | Rootless LaunchDaemon (`RunAtLoad`, `KeepAlive`) launching `idroid-anisetted --port 6969 --state-dir /var/jb/var/db/idroid-auth`. |
 | `/var/jb/usr/libexec/idroid-nacd` | `src/idroid_nacd.mm` | `arm64` (non-PAC) | Standalone on-device Absinthe/NAC daemon (`127.0.0.1:19836`, pure `arm64` non-PAC for Unicorn ARM64 W^X JIT). Extracts & SHA-256-verifies macOS 27.0.1 (`26A434`) `AppleAccount` on demand from Apple's official restore archive via `WindySha/iOSStore` (`NSURLSession` Range client), runs `setup.icloud.com/setup/qualify/{cert,session}` with a deterministic synthetic Mac identity (`IOPower:/` omitted -> bitmask `0x03`), and serves `X-MMe-Nas-Qualify` signatures for iCloud login. |
 | `/var/jb/Library/LaunchDaemons/dev.idroid.ext.nacd.plist` | `pkg/var/jb/Library/LaunchDaemons/...` | — | Rootless LaunchDaemon (`RunAtLoad`, `KeepAlive`) launching `idroid-nacd --port 19836 --state-dir /var/jb/var/db/idroid-auth`. |
-| `/var/jb/usr/lib/TweakInject.dylib` | `src/tweak_inject.mm` | `arm64e` | Minimal rootless loader (filters `/var/jb/usr/lib/TweakInject/*.plist`) + process-scoped `DYLD_INTERPOSE` for Keychain `akpu/SecAccessControl -> cku` remap and FairPlay IPC short-circuit. |
-| `/var/jb/usr/lib/TweakInject/AuthCompat.dylib` | `src/auth_compat.mm` | `arm64e` | Process-scoped ObjC hooks for AuthKit, AppleAccount, Keychain/CDP, MobileActivation, Storefront, AMS, Mescal, KBSYNC, purchase, and download compatibility. |
+| `/var/jb/usr/lib/TweakInject.dylib` | `src/tweak_inject.mm` | `arm64` | Minimal rootless loader (filters `/var/jb/usr/lib/TweakInject/*.plist`) + process-scoped `DYLD_INTERPOSE` for Keychain `akpu/SecAccessControl -> cku` remap and FairPlay IPC short-circuit. |
+| `/var/jb/usr/lib/TweakInject/AuthCompat.dylib` | `src/auth_compat.mm` | `arm64` | Process-scoped ObjC hooks for AuthKit, AppleAccount, Keychain/CDP, MobileActivation, Storefront, AMS, Mescal, KBSYNC, purchase, and download compatibility. |
 | `/var/jb/usr/lib/TweakInject/AuthCompat.plist` | `pkg/var/jb/usr/lib/TweakInject/...` | — | Bundle/executable allowlist controlling which processes load `AuthCompat.dylib`. |
-| `/var/jb/usr/libexec/idroid-auth-selftest` | `src/selftest.m` | `arm64e` | On-device smoke test checking `127.0.0.1:6969` endpoints and `AKAnisetteProvisioningController`. |
+| `/var/jb/usr/libexec/idroid-auth-selftest` | `src/selftest.m` | `arm64` | On-device smoke test checking `127.0.0.1:6969` endpoints and `AKAnisetteProvisioningController`. |
 
 ## Directory Layout
 
@@ -52,7 +52,7 @@ iauth/
 ├── docs/                         # Technical documentation (architecture, compat, APIs, build)
 ├── DEBIAN/control                # Package metadata & single source of truth for Version
 ├── fetch_deps.sh                 # Fetches & verifies pinned third-party sources into deps/
-├── build_deps.sh                 # Cross-compiles MbedTLS, apple-auth (arm64e), Unicorn ARM64 W^X & iOSStore NAC subset (arm64)
+├── build_deps.sh                 # Cross-compiles MbedTLS, apple-auth, Unicorn ARM64 W^X & iOSStore NAC subset (all pure arm64)
 ├── build.sh                      # Builds all binaries, lints plists, packs .deb
 ├── deploy.sh                     # Pushes and installs .deb onto a connected Android device via adb
 ├── patches/
@@ -60,7 +60,7 @@ iauth/
 ├── selftest.entitlements         # AuthKit client entitlements for idroid-auth-selftest
 ├── pkg/var/jb/...                # Static LaunchDaemon & TweakInject filter plists
 ├── src/
-│   ├── idroid_anisetted.mm       # Local Anisette / AMD / MD / KBSYNC / SAP-200 daemon (arm64e)
+│   ├── idroid_anisetted.mm       # Local Anisette / AMD / MD / KBSYNC / SAP-200 daemon (arm64)
 │   ├── idroid_nacd.mm            # Standalone on-device Absinthe/NAC daemon (arm64 + Unicorn ARM64 + AppleAccount 26A434)
 │   ├── tweak_inject.mm           # Rootless loader + DYLD_INTERPOSE (Keychain & FairPlay guard)
 │   ├── auth_compat.mm            # AuthKit / AA / CDP / MAD / AMS / Store ObjC compatibility tweak

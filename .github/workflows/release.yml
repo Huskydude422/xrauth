@@ -85,7 +85,7 @@ jobs:
       - name: Build .deb package
         run: ./build.sh
 
-      - name: Verify binary architectures (arm64 vs arm64e)
+      - name: Verify binary architectures (all pure arm64, no arm64e)
         run: |
           STAGE="out/stage/var/jb"
           check_arch() {
@@ -99,10 +99,10 @@ jobs:
             fi
           }
           check_arch "$STAGE/usr/libexec/idroid-nacd" "arm64"
-          check_arch "$STAGE/usr/libexec/idroid-anisetted" "arm64e"
-          check_arch "$STAGE/usr/lib/TweakInject.dylib" "arm64e"
-          check_arch "$STAGE/usr/lib/TweakInject/AuthCompat.dylib" "arm64e"
-          check_arch "$STAGE/usr/libexec/idroid-auth-selftest" "arm64e"
+          check_arch "$STAGE/usr/libexec/idroid-anisetted" "arm64"
+          check_arch "$STAGE/usr/lib/TweakInject.dylib" "arm64"
+          check_arch "$STAGE/usr/lib/TweakInject/AuthCompat.dylib" "arm64"
+          check_arch "$STAGE/usr/libexec/idroid-auth-selftest" "arm64"
 
           DEB="out/dev.idroid.ext.appleauth_${{ steps.meta.outputs.version }}_iphoneos-arm64.deb"
           ls -lh "$DEB"

@@ -6,13 +6,10 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
 SDK_MAJOR="${SDK_VER%%.*}"
-if [ -z "${IOS_MIN_VER:-}" ]; then
-  if [ "$SDK_MAJOR" -ge 27 ] 2>/dev/null; then
-    IOS_MIN_VER="27.0"
-  else
-    IOS_MIN_VER="${SDK_MAJOR}.0"
-  fi
-fi
+# Target the iPad (6th generation) / iPadOS 17 (A10 / T8010, board J71bAP): deployment
+# floor 17.0. The A10 runs no arm64e code, so every binary below is built pure arm64.
+# Override IOS_MIN_VER=<x.y> to build for a different guest OS.
+IOS_MIN_VER="${IOS_MIN_VER:-17.0}"
 VERSION="$(sed -n 's/^Version:[[:space:]]*//p' "$DIR/DEBIAN/control" | head -n1)"
 if [ -z "$VERSION" ]; then
   echo "error: failed to read Version from $DIR/DEBIAN/control" >&2
@@ -31,7 +28,7 @@ mkdir -p "$STAGE/var/jb/usr/libexec" "$STAGE/var/jb/usr/lib/TweakInject" "$CTRL"
 
 echo "==> Compiling idroid-anisetted (v$VERSION, ios$IOS_MIN_VER)..."
 xcrun -sdk iphoneos clang++ \
-  -arch arm64e -miphoneos-version-min="$IOS_MIN_VER" -isysroot "$SDK" \
+  -arch arm64 -miphoneos-version-min="$IOS_MIN_VER" -isysroot "$SDK" \
   -std=c++20 -O2 -fobjc-arc -Wall -Wextra \
   -DAPPLE_AUTH_STATIC_DEFINE \
   -DIDROID_PKG_VERSION="\"$VERSION\"" \
@@ -61,7 +58,7 @@ codesign -f -s - "$STAGE/var/jb/usr/libexec/idroid-nacd"
 
 echo "==> Compiling TweakInject.dylib..."
 xcrun -sdk iphoneos clang++ \
-  -arch arm64e -miphoneos-version-min="$IOS_MIN_VER" -isysroot "$SDK" \
+  -arch arm64 -miphoneos-version-min="$IOS_MIN_VER" -isysroot "$SDK" \
   -dynamiclib -std=c++20 -O2 -Wall -Wextra \
   -install_name /var/jb/usr/lib/TweakInject.dylib \
   -framework CoreFoundation -framework Security \
@@ -71,7 +68,7 @@ codesign -f -s - "$STAGE/var/jb/usr/lib/TweakInject.dylib"
 
 echo "==> Compiling AuthCompat.dylib (v$VERSION)..."
 xcrun -sdk iphoneos clang++ \
-  -arch arm64e -miphoneos-version-min="$IOS_MIN_VER" -isysroot "$SDK" \
+  -arch arm64 -miphoneos-version-min="$IOS_MIN_VER" -isysroot "$SDK" \
   -dynamiclib -std=c++20 -O2 -fobjc-arc -Wall -Wextra \
   -DIDROID_PKG_VERSION="\"$VERSION\"" \
   -install_name /var/jb/usr/lib/TweakInject/AuthCompat.dylib \
@@ -82,7 +79,7 @@ codesign -f -s - "$STAGE/var/jb/usr/lib/TweakInject/AuthCompat.dylib"
 
 echo "==> Compiling idroid-auth-selftest..."
 xcrun -sdk iphoneos clang \
-  -arch arm64e -miphoneos-version-min="$IOS_MIN_VER" -isysroot "$SDK" \
+  -arch arm64 -miphoneos-version-min="$IOS_MIN_VER" -isysroot "$SDK" \
   -fobjc-arc -O2 -Wall -Wextra \
   -framework Foundation \
   "$DIR/src/selftest.m" \

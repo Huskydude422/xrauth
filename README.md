@@ -1,6 +1,6 @@
 # Apple Account, iCloud & App Store Compatibility for iDroid
 
-`dev.idroid.ext.appleauth` is an add-on rootless `.deb` package for **iDroid** (`iOS 27.2.1` on arm64 Android) that enables standalone Apple Account, iCloud, and App Store support directly on device—with no tethered Mac required.
+`dev.idroid.ext.appleauth` is an add-on rootless `.deb` package for **iDroid/xrDroid** (`iPadOS 17.7.12` on an iPad 6 / A10 profile, on arm64 Android) that enables standalone Apple Account, iCloud, and App Store support directly on device—with no tethered Mac required.
 
 ---
 
@@ -24,7 +24,7 @@
 
 ## Requirements
 
-- **iDroid** running `iOS 27.2.1` (`24B156`, `iPhone14,7`) on an arm64 Android device with rootless `/var/jb` support (Sileo / `dpkg`).
+- **iDroid/xrDroid** running `iPadOS 17.7.12` (`21H472`, `iPad7,5` — iPad 6th generation, A10 / T8010) on an arm64 Android device with rootless `/var/jb` support (Sileo / `dpkg`). The package is pure `arm64` to match the A10 (no arm64e).
 - Internet access on the device (the first iCloud sign-in downloads ~55 MB from Apple's official CDN once to initialize on-device qualification and caches it locally).
 
 ---
@@ -71,7 +71,7 @@ The built package is output to `out/dev.idroid.ext.appleauth_<version>_iphoneos-
 ### 1. Sign In to Your Apple Account & iCloud
 
 1. Restart iDroid after installation and open **Settings**.
-2. Tap **Sign in to your iPhone** and enter your Apple Account credentials.
+2. Tap **Sign in to your iPad** and enter your Apple Account credentials.
 3. Complete the **Two-Factor Authentication (2FA)** prompt when asked.
 4. **First-time iCloud login note**: On the very first iCloud sign-in, the on-device qualification service automatically downloads and caches ~55 MB from Apple's official CDN (typically ~30 seconds). Subsequent sign-ins use the local cache and complete in under a second.
 

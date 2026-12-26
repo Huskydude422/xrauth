@@ -1,14 +1,15 @@
 6 AGENTS.md
 
-`dev.idroid.ext.appleauth` is an out-of-tree rootless Sileo `.deb` package for **iDroid** (`iOS 27.2.1` / `24B156`, `iPhone14,7` on arm64 Android) providing standalone Apple Account, iCloud (with 2FA & on-device Absinthe/NAC), and App Store compatibility without SEP, `fairplayd.H2`, or a tethered Mac.
+`dev.idroid.ext.appleauth` is an out-of-tree rootless Sileo `.deb` package for **iDroid/xrDroid** (`iPadOS 17.7.12` / `21H472`, `iPad7,5` — iPad 6th generation, A10 / T8010, board J71bAP — on arm64 Android) providing standalone Apple Account, iCloud (with 2FA & on-device Absinthe/NAC), and App Store compatibility without SEP, `fairplayd.H2`, or a tethered Mac. The A10 runs no arm64e code, so the whole package is built pure `arm64`.
 
 ## Non-Negotiable Invariants
 
 1. **Out-of-tree & clean-room hygiene**: Keep this repo strictly independent of `tiann/iDroid`. Never commit Apple binaries or bundle them into the `.deb` (`AppleAccount_26A434` is extracted on demand on device and SHA-256 verified).
 2. **Zero PII in logs**: Never log Apple Account emails, passwords, raw cookies, or auth tokens in `anisetted.log`, `nacd.log`, or `auth-compat.log`.
-3. **Architecture split**:
-   - `idroid-nacd`, `libunicorn_arm64.a`, and `libipa_nac_ios.a` **must** be compiled as pure `arm64` non-PAC (`-target arm64-apple-ios27.0`) with Unicorn strict W^X `mprotect` patches.
-   - `idroid-anisetted`, `TweakInject.dylib`, `AuthCompat.dylib`, `idroid-auth-selftest`, MbedTLS, and `apple-auth` are `arm64e`.
+3. **Pure arm64 (A10 / iPadOS 17)**: Every binary is plain `arm64` non-PAC — the iPad 6's A10 loads no arm64e image into its arm64 system processes, so an arm64e dylib cannot inject and an arm64e executable will not run.
+   - `idroid-nacd`, `libunicorn_arm64.a`, and `libipa_nac_ios.a` are compiled `-target arm64-apple-ios17.0` with Unicorn strict W^X `mprotect` patches (Unicorn verified by `lipo` to carry no arm64e slice).
+   - `idroid-anisetted`, `TweakInject.dylib`, `AuthCompat.dylib`, `idroid-auth-selftest`, MbedTLS, and `apple-auth` are built `-arch arm64 -miphoneos-version-min=17.0`.
+   - The synthetic **Mac** identity the NAC/anisette daemons present to Apple (macOS 27.0.1 `26A434` AppleAccount, `Mac14,2`) is independent of the guest device and is unchanged by this target.
 4. **No hook re-entrancy**: `AuthCompat.dylib` must communicate with `127.0.0.1:6969` (`idroid-anisetted`) and `127.0.0.1:19836` (`idroid-nacd`) over plain POSIX sockets, never `NSURLSession`.
 5. **Version single source of truth**: Bump versions only in `DEBIAN/control` (`build.sh` reads it and injects `IDROID_PKG_VERSION`).
 6. **Third-party edits**: `deps/`, `build/`, and `out/` are git-ignored. Persist any third-party changes in `patches/` or `build_deps.sh` rather than editing `deps/` in place.
@@ -42,4 +43,4 @@ Load the relevant document from `docs/` before making changes in that area:
 - **Architecture, installed paths, directory layout, third-party licenses** → `docs/architecture.md`
 - **How AuthKit / iCloud / Sign-Out / NAC / FairPlay / App Store `dt:1` & purchase hooks work, verified status & known boundaries** → `docs/compatibility.md`
 - **Local HTTP daemon APIs (`:6969`, `:19836`), runtime state files, config overrides, logs, selftest, macOS NAC relay** → `docs/daemons-and-runtime.md`
-- **Toolchain prerequisites, pinned dep SHAs, Unicorn W^X patches, `arm64` vs `arm64e` build & deploy details** → `docs/building-and-deploying.md`
+- **Toolchain prerequisites, pinned dep SHAs, Unicorn W^X patches, pure `arm64` build & deploy details** → `docs/building-and-deploying.md`
