@@ -2126,6 +2126,32 @@ static BuyMode read_buy_mode() {
   return BuyMode::kMac;
 }
 
+// Configurator has no buyProduct for an app the account already has: it asks for the download, at
+// volumeStoreDownloadProduct on the account's pod, and gets the same songList. The app comes as the
+// store gives it to anyone, its FairPlay encryption included. nil where `req` buys anything new.
+static NSMutableURLRequest* configurator_download_request(NSURLRequest* req) {
+  if (req.HTTPBody.length == 0 || req.HTTPBody.length > 262144) return nil;
+  id pl = [NSPropertyListSerialization propertyListWithData:req.HTTPBody options:0 format:NULL error:nil];
+  if (![pl isKindOfClass:[NSDictionary class]]) return nil;
+  NSDictionary* body = (NSDictionary*)pl;
+  NSString* pricing = [body[@"pricingParameters"] description];
+  const uint64_t item = parse_u64_obj(body[@"salableAdamId"]);
+  NSString* guid = [body[@"guid"] isKindOfClass:[NSString class]] ? body[@"guid"] : nil;
+  if (![pricing isEqualToString:@"STDRDL"] || item == 0 || guid.length == 0) return nil;
+  NSURLComponents* u = [NSURLComponents componentsWithURL:req.URL resolvingAgainstBaseURL:NO];
+  u.path = @"/WebObjects/MZFinance.woa/wa/volumeStoreDownloadProduct";
+  u.queryItems = @[ [NSURLQueryItem queryItemWithName:@"guid" value:guid] ];
+  NSDictionary* ask = @{@"creditDisplay": @"", @"guid": guid, @"salableAdamId": @(item), @"serialNumber": @"0"};
+  NSData* data = [NSPropertyListSerialization dataWithPropertyList:ask format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
+  NSMutableURLRequest* out = [req mutableCopy];
+  if (!u.URL || !data || !out) return nil;
+  out.URL = u.URL;
+  out.HTTPBody = data;
+  [out setValue:[NSString stringWithFormat:@"%lu", static_cast<unsigned long>(data.length)] forHTTPHeaderField:@"Content-Length"];
+  [out setValue:@"application/x-apple-plist" forHTTPHeaderField:@"Content-Type"];
+  return out;
+}
+
 static id rewrite_store_request(id req) {
   if (!g_is_store_proc || !req || ![req isKindOfClass:[NSURLRequest class]]) return req;
   NSURLRequest* urlReq = (NSURLRequest*)req;
@@ -2148,11 +2174,14 @@ static id rewrite_store_request(id req) {
     NSMutableURLRequest* mreq = [urlReq mutableCopy];
     if (!mreq) return req;
     const BuyMode mode = read_buy_mode();
+    if (mode == BuyMode::kConfigurator) {
+      if (NSMutableURLRequest* download = configurator_download_request(urlReq)) mreq = download;
+    }
     if (mode == BuyMode::kMac) [mreq setValue:kMacStoreUA forHTTPHeaderField:@"User-Agent"];
     if (mode == BuyMode::kConfigurator) [mreq setValue:kConfiguratorUA forHTTPHeaderField:@"User-Agent"];
     [mreq setValue:nil forHTTPHeaderField:@"X-Apple-TA-Device"];
     [mreq setValue:nil forHTTPHeaderField:@"X-Apple-TA-OS-Version"];
-    logf("rewrite POST %s User-Agent -> %s", path.UTF8String ?: "/",
+    logf("rewrite POST %s -> %s as %s", path.UTF8String ?: "/", mreq.URL.path.UTF8String ?: "/",
          mode == BuyMode::kMac ? "MacAppStore (dt:1)" : mode == BuyMode::kConfigurator ? "Configurator" : "iPad's own");
     return mreq;
   }
