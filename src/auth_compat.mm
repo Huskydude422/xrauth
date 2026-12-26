@@ -2172,12 +2172,14 @@ static id rewrite_store_request(id req) {
     if (!comps.URL) return req;
     mreq.URL = comps.URL;
     if (mode == AuthNativeMode::kMacFast) {
-      [mreq setValue:kMacStoreUA forHTTPHeaderField:@"User-Agent"];
+      // A session is good for what it was made as: purchases as Configurator need its sign-in.
+      const bool configurator = read_buy_mode() == BuyMode::kConfigurator;
+      [mreq setValue:configurator ? kConfiguratorUA : kMacStoreUA forHTTPHeaderField:@"User-Agent"];
       NSString* lu = nil;
       if (get_cached_gsa_identity(nullptr, nullptr, &lu) && lu.length > 0) {
         [mreq setValue:lu forHTTPHeaderField:@"X-Apple-I-MD-LU"];
       }
-      logf("rewrite POST /auth/v1/native -> /auth/v1/native/fast + MacAppStore (dt:1)");
+      logf("rewrite POST /auth/v1/native -> /auth/v1/native/fast + %s", configurator ? "Configurator" : "MacAppStore (dt:1)");
     } else {
       logf("rewrite POST /auth/v1/native -> /auth/v1/native/fast");
     }
@@ -4002,9 +4004,21 @@ static id hook_acd_moc(id self, SEL _cmd) {
   return ctx;
 }
 
+// "143441-1,29" is a country, a language and the kind of device: 29 an iPhone, 30 an iPad, 13 a Mac.
+static NSString* storefront_country(NSString* sf) {
+  const NSRange end = [sf rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"-,"]];
+  return end.location == NSNotFound ? sf : [sf substringToIndex:end.location];
+}
+
 // The account's storefront, or where there is none the last one this process saw: an account that a
-// sign-in is updating has none for a moment, and the App Store starts over when the country changes.
-// g_storefront, the fallback for nobody signed in, only before any was seen.
+// sign-in is updating has none for a moment. g_storefront, the fallback for nobody signed in, only
+// before any was seen.
+//
+// The App Store gets the first one for as long as the country is the same. With xrDroid's iPhone
+// interface it takes itself for an iPhone and the account daemons for an iPad, and each writes the
+// account's storefront its own way: to the App Store the storefront changed ("Storefront change
+// detected, rerunning app bootstrap") each time a sign-in saved the account, and starting over took
+// the password sheet away.
 static id storefront_or_last(id was, const char* who) {
   static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
   static NSString* last = nil;
@@ -4012,15 +4026,17 @@ static id storefront_or_last(id was, const char* who) {
   pthread_mutex_lock(&mu);
   NSString* before = last;
   // The fallback comes back through the bag's getters, which ask the account's: not one seen.
-  if (real && !(before && [(NSString*)was isEqualToString:g_storefront])) last = [(NSString*)was copy];
+  const bool fallback = real && [(NSString*)was isEqualToString:g_storefront];
+  const bool same_country = real && before && [storefront_country(before) isEqualToString:storefront_country(was)];
+  if (real && !(before && (fallback || (g_is_appstore && same_country)))) last = [(NSString*)was copy];
   pthread_mutex_unlock(&mu);
   static std::atomic<uint32_t> s_logged{0};
-  const bool changed = real && ![before isEqualToString:(NSString*)was];
-  if ((changed || (!real && before)) && s_logged.fetch_add(1, std::memory_order_relaxed) < 40) {
+  if (((real && !same_country) || (!real && before)) && s_logged.fetch_add(1, std::memory_order_relaxed) < 20) {
     logf("storefront %s: %s, was %s", who, real ? [(NSString*)was UTF8String] : "none (last one kept)",
          before.UTF8String ?: "none");
   }
-  return real ? was : (before ?: g_storefront);
+  if (!real) return before ?: g_storefront;
+  return g_is_appstore && same_country ? before : was;
 }
 
 // Storefront fallback getters (only when orig returns nil!)

@@ -39,6 +39,7 @@ This document explains the technical mechanisms `dev.idroid.ext.appleauth` uses 
 
 ## 4. Store Sign-In, Session Binding & Plaintext `.ipa` Purchase/Install
 
+- **Storefront**: with xrDroid's iPhone interface the App Store writes the account's storefront as an iPhone's (`143441-1,29`) and the account daemons as an iPad's (`143441-1,30`). The App Store starts over when it changes, which closed the password sheet, so there it stays the first one seen while the country is the same.
 - **`dt:1` Session & SAP-200 Alignment**:
   - `idroid-anisetted` signs store requests with `SapPlatform::macos` (SAP-200 / `dt:1`).
   - Store requests are seen in `AMSURLSession`: `createDataTaskWithRequest:signpostID:…` on iOS 27, `dataTaskWithRequest:signpostID:activity:completionHandler:` on iOS 17, which has no other.
