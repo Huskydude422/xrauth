@@ -2111,7 +2111,7 @@ static NSString* const kMacStoreUA =
 constexpr const char* kBuyModeFile = "/var/jb/var/db/idroid-auth/buy_mode.txt";
 enum class BuyMode { kMac = 0, kConfigurator = 1, kIpad = 2 };
 static NSString* const kConfiguratorUA =
-    @"Configurator/2.17 (Macintosh; OS X 15.2; 24C101) AppleWebKit/0620.1.16.11.6";
+    @"Configurator/2.21 (Macintosh; OS X 27.0.1; 26A434) AppleWebKit/0625.2.5.11.6";
 
 static BuyMode read_buy_mode() {
   char buf[32] = "";
@@ -2168,18 +2168,19 @@ static id rewrite_store_request(id req) {
   if (mode == AuthNativeMode::kMacFast || mode == AuthNativeMode::kFast) {
     NSURLComponents* comps = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
     if (!comps) return req;
-    comps.path = @"/auth/v1/native/fast";
+    const bool as_configurator = mode == AuthNativeMode::kMacFast && read_buy_mode() == BuyMode::kConfigurator;
+    comps.path = as_configurator ? @"/auth/v1/native" : @"/auth/v1/native/fast";
     if (!comps.URL) return req;
     mreq.URL = comps.URL;
     if (mode == AuthNativeMode::kMacFast) {
       // A session is good for what it was made as: purchases as Configurator need its sign-in.
-      const bool configurator = read_buy_mode() == BuyMode::kConfigurator;
-      [mreq setValue:configurator ? kConfiguratorUA : kMacStoreUA forHTTPHeaderField:@"User-Agent"];
+      [mreq setValue:as_configurator ? kConfiguratorUA : kMacStoreUA forHTTPHeaderField:@"User-Agent"];
       NSString* lu = nil;
       if (get_cached_gsa_identity(nullptr, nullptr, &lu) && lu.length > 0) {
         [mreq setValue:lu forHTTPHeaderField:@"X-Apple-I-MD-LU"];
       }
-      logf("rewrite POST /auth/v1/native -> /auth/v1/native/fast + %s", configurator ? "Configurator" : "MacAppStore (dt:1)");
+      logf("rewrite POST %s -> %s + %s", path.UTF8String ?: "/", comps.path.UTF8String ?: "/",
+           as_configurator ? "Configurator" : "MacAppStore (dt:1)");
     } else {
       logf("rewrite POST /auth/v1/native -> /auth/v1/native/fast");
     }
@@ -3772,8 +3773,45 @@ static id renew_store_auth_request(id req) {
   return mreq;
 }
 
+// Configurator's sign-in has several addresses, and each answers 204, 403 or 404 now and then: the
+// one to try after this, or nil.
+static NSURL* next_configurator_auth_url(NSURL* u) {
+  static NSString* const kUrls[] = {
+      @"https://auth.itunes.apple.com/auth/v1/native",
+      @"https://buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/authenticate/",
+      @"https://auth.itunes.apple.com/auth/v1/native/fast",
+  };
+  constexpr size_t n = sizeof(kUrls) / sizeof(kUrls[0]);
+  for (size_t i = 0; i + 1 < n; ++i) {
+    NSURL* k = [NSURL URLWithString:kUrls[i]];
+    if ([u.host.lowercaseString isEqualToString:k.host] && [u.path isEqualToString:k.path]) return [NSURL URLWithString:kUrls[i + 1]];
+  }
+  return nil;
+}
+
 static StoreDone store_auth_done(id req, StoreDone done, void (^resend)(id, StoreDone), int left) {
   return [^(id result, id error) {
+    if (read_buy_mode() == BuyMode::kConfigurator) {
+      id st = [error isKindOfClass:[NSError class]] ? [(NSError*)error userInfo][@"AMSStatusCode"] : nil;
+      const long http = [st respondsToSelector:@selector(integerValue)] ? static_cast<long>([st integerValue]) : 0;
+      NSData* d = (!error && [result respondsToSelector:sel_registerName("data")])
+          ? ((NSData* (*)(id, SEL))objc_msgSend)(result, sel_registerName("data")) : nil;
+      const bool answered = !error && [d isKindOfClass:[NSData class]] && d.length > 0;
+      NSURL* here = [(NSURLRequest*)req URL];
+      NSURL* next = answered || http == 429 || http >= 500 ? nil : next_configurator_auth_url(here);
+      logf("store sign-in as Configurator: %s%s -> %s http=%ld bytes=%lu%s", here.host.UTF8String ?: "?",
+           here.path.UTF8String ?: "/", answered ? "answered" : "nothing", http,
+           [d isKindOfClass:[NSData class]] ? static_cast<unsigned long>(d.length) : 0UL, next ? ", trying the next" : "");
+      if (next) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500LL * NSEC_PER_MSEC),
+                       dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+          NSMutableURLRequest* again = [renew_store_auth_request(req) mutableCopy];
+          again.URL = next;
+          resend(again, store_auth_done(again, done, resend, left));
+        });
+        return;
+      }
+    }
     id status = [error isKindOfClass:[NSError class]] ? [(NSError*)error userInfo][@"AMSStatusCode"] : nil;
     const long code = [status respondsToSelector:@selector(integerValue)] ? static_cast<long>([status integerValue]) : 0;
     const bool limited = code == 429, busy = code == 502 || code == 503 || code == 504;
