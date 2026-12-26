@@ -1,0 +1,143 @@
+name: Build macOS .deb (reusable)
+
+# Reusable build: compiles the pure-arm64 .deb on whichever macOS runner the
+# caller picks, verifies architectures, uploads the artifact, and (optionally)
+# publishes the GitHub Release. The caller (release.yml) invokes this once per
+# candidate runner label so an unavailable runner falls back to the next.
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: "macOS runner label to build on (e.g. macos-latest, macos-15)"
+        required: true
+        type: string
+      version:
+        description: "Package version from DEBIAN/control"
+        required: true
+        type: string
+      tag:
+        description: "Release tag (v<version>)"
+        required: true
+        type: string
+      should_publish:
+        description: "Whether to create/update the GitHub Release ('true'/'false')"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark the GitHub Release as a prerelease"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show runner
+        run: |
+          echo "Building on runner '${{ inputs.runner }}'"
+          echo "  arch: $(uname -m)"
+          sw_vers 2>/dev/null || true
+
+      - name: Select newest Xcode & detect iOS SDK
+        id: xcode
+        run: |
+          LATEST_XCODE="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$LATEST_XCODE" ]; then
+            echo "Selecting $LATEST_XCODE"
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+          SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK version: $SDK_VER"
+          echo "sdk_ver=$SDK_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Install build tools (cmake, ninja)
+        run: |
+          command -v cmake >/dev/null || brew install cmake
+          command -v ninja >/dev/null || brew install ninja
+
+      - name: Cache compiled third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            build/deps
+          key: deps-${{ runner.os }}-${{ runner.arch }}-ios${{ steps.xcode.outputs.sdk_ver }}-${{ hashFiles('fetch_deps.sh', 'build_deps.sh', 'patches/**') }}
+
+      - name: Build .deb package
+        run: ./build.sh
+
+      - name: Verify binary architectures (all pure arm64, no arm64e)
+        run: |
+          STAGE="out/stage/var/jb"
+          check_arch() {
+            file="$1"
+            want="$2"
+            got="$(lipo -archs "$file")"
+            echo "$file -> $got"
+            if [ "$got" != "$want" ]; then
+              echo "error: expected arch '$want' for $file, got '$got'" >&2
+              exit 1
+            fi
+          }
+          check_arch "$STAGE/usr/libexec/idroid-nacd" "arm64"
+          check_arch "$STAGE/usr/libexec/idroid-anisetted" "arm64"
+          check_arch "$STAGE/usr/lib/TweakInject.dylib" "arm64"
+          check_arch "$STAGE/usr/lib/TweakInject/AuthCompat.dylib" "arm64"
+          check_arch "$STAGE/usr/libexec/idroid-auth-selftest" "arm64"
+
+          DEB="out/dev.idroid.ext.appleauth_${{ inputs.version }}_iphoneos-arm64.deb"
+          ls -lh "$DEB"
+          shasum -a 256 "$DEB" | tee "${DEB}.sha256"
+
+      - name: Upload .deb build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev.idroid.ext.appleauth_${{ inputs.version }}_iphoneos-arm64
+          path: |
+            out/dev.idroid.ext.appleauth_${{ inputs.version }}_iphoneos-arm64.deb
+            out/dev.idroid.ext.appleauth_${{ inputs.version }}_iphoneos-arm64.deb.sha256
+
+      - name: Create or update GitHub Release
+        if: inputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.tag }}"
+          VERSION="${{ inputs.version }}"
+          DEB="out/dev.idroid.ext.appleauth_${VERSION}_iphoneos-arm64.deb"
+          SHA256="$(awk '{print $1}' "${DEB}.sha256")"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; updating asset..."
+            gh release upload "$TAG" "$DEB" --clobber
+          else
+            EXTRA_ARGS=""
+            if [ "${{ inputs.prerelease }}" = "true" ]; then
+              EXTRA_ARGS="--prerelease"
+            fi
+            NOTES="$(cat <<EOF
+          ## iDroid Apple Auth ${TAG}
+
+          Standalone Apple Account, iCloud (with 2FA), and App Store compatibility package (\`dev.idroid.ext.appleauth\`) for **iDroid** (rootless \`/var/jb\`).
+
+          - **Sileo Repository**: Add \`https://iauth.cc/\` in Sileo
+          - **Manual Install**: Download the attached \`.deb\`, install via Sileo or \`dpkg -i\`, and **restart iDroid**
+          - **SHA-256**: \`${SHA256}\`
+          EOF
+          )"
+            gh release create "$TAG" "$DEB" \
+              --target "${{ github.sha }}" \
+              --title "$TAG" \
+              --notes "$NOTES" \
+              --generate-notes \
+              $EXTRA_ARGS
+          fi
