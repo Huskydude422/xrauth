@@ -145,7 +145,8 @@ jobs:
             if [ "${{ inputs.prerelease }}" = "true" ]; then
               EXTRA_ARGS="--prerelease"
             fi
-            NOTES="$(cat <<EOF
+            # A file, not "$(cat <<EOF": the bash 3.2 of macOS cannot take an apostrophe in there.
+            cat > out/notes.md <<EOF
           ## iDroid Apple Auth ${TAG}
 
           Standalone Apple Account, iCloud (with 2FA), and App Store compatibility package (\`dev.idroid.ext.appleauth\`) for **xrDroid/iDroid** with the **iPad (6th generation)** on iPadOS 17.7.12 (rootless \`/var/jb\`).
@@ -154,11 +155,10 @@ jobs:
           - This fork has no Sileo repository. The original project's packages are for the iPhone 14 (arm64e) and do not load on the iPad 6.
           - **SHA-256**: \`${SHA256}\`
           EOF
-          )"
             gh release create "$TAG" "$DEB" \
               --target "${{ github.sha }}" \
               --title "$TAG" \
-              --notes "$NOTES" \
+              --notes-file out/notes.md \
               --generate-notes \
               $EXTRA_ARGS
           fi
