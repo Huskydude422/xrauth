@@ -41,6 +41,7 @@ This document explains the technical mechanisms `dev.idroid.ext.appleauth` uses 
 
 - **`dt:1` Session & SAP-200 Alignment**:
   - `idroid-anisetted` signs store requests with `SapPlatform::macos` (SAP-200 / `dt:1`).
+  - Store requests are seen in `AMSURLSession`: `createDataTaskWithRequest:signpostID:…` on iOS 27, `dataTaskWithRequest:signpostID:activity:completionHandler:` on iOS 17, which has no other.
   - `AuthCompat.dylib` rewrites `POST /auth/v1/native` to `/auth/v1/native/fast` with `MacAppStore/3.0 TestFlight/4.4.0 (Macintosh; OS X 13.1; 22C65) AppleWebKit/8614.3.7.1.5 AMS/1 (dt:1)` and sets `_sharedComponentFairPlayDeviceType` / `_fairPlayDeviceTypeString` to `dt:1`. This aligns the issued `mz_at0` cookies and `X-Token` with `dt:1`, eliminating `3027 MZCommerce.NoAuthorization` errors on `subsEntitlements` and `amp-account`.
 - **Purchase & Plaintext Universal `.ipa` Delivery**:
   - Aligns `AMSDevice.deviceGUID`, `AMSDevice.uniqueDeviceId`, and `SSDevice.uniqueDeviceIdentifier` to the persistent 12-hex `store_guid` (`hardware6`), matching `kbsync(dsid, hardware6)`.

@@ -2134,7 +2134,7 @@ static id rewrite_store_request(id req) {
 
   // 2) Store auth: /auth/v1/native -> /auth/v1/native/fast + MacAppStore (dt:1) UA
   if ([host caseInsensitiveCompare:@"auth.itunes.apple.com"] != NSOrderedSame) return req;
-  if (![path isEqualToString:@"/auth/v1/native"]) return req;
+  if (![path isEqualToString:@"/auth/v1/native"] && ![path isEqualToString:@"/auth/v1/native/fast"]) return req;
 
   AuthNativeMode mode = read_auth_native_mode();
   if (mode == AuthNativeMode::kOff) return req;
@@ -3510,9 +3510,11 @@ static id hook_ams_get_sec_tok(id self, SEL _cmd, id acct) {
   return tok;
 }
 
-static void (*orig_sess_create)(id, SEL, id, unsigned long long, id, id, id) = nullptr;
-static void hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp,
-                             id activity, id h1, id h2) {
+// A store request as AMSURLSession is given it: aligned (rewrite_store_request) and traced. The
+// completion handler `h2`, (AMSURLResult*, NSError*), comes back in *doneOut, wrapped where the
+// answer is wanted.
+static id prepare_store_data_task(id req, id h2, __strong id* doneOut) {
+  *doneOut = h2;
   id effReq = rewrite_store_request(req);
   if (g_is_appstored) dd_capture_request(effReq);
   NSURL* u = [effReq respondsToSelector:@selector(URL)]
@@ -3676,10 +3678,34 @@ static void hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp,
       }
       origDone(result, error);
     };
-    if (orig_sess_create) orig_sess_create(self, _cmd, effReq, sp, activity, h1, wrapped);
-    return;
+    *doneOut = [wrapped copy];
   }
-  if (orig_sess_create) orig_sess_create(self, _cmd, effReq, sp, activity, h1, h2);
+  return effReq;
+}
+
+static void (*orig_sess_create)(id, SEL, id, unsigned long long, id, id, id) = nullptr;
+static void hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp,
+                             id activity, id h1, id h2) {
+  id done = nil;
+  id effReq = prepare_store_data_task(req, h2, &done);
+  if (orig_sess_create) orig_sess_create(self, _cmd, effReq, sp, activity, h1, done);
+}
+
+// iOS 17's AMSURLSession has no createDataTaskWithRequest:...: every data task, and every
+// dataTaskPromiseWithRequest:, is made by this one, which returns the task.
+static id (*orig_sess_data_task)(id, SEL, id, unsigned long long, id, id) = nullptr;
+static id hook_sess_data_task(id self, SEL _cmd, id req, unsigned long long sp, id activity, id h) {
+  if (!orig_sess_data_task) return nil;
+  id done = nil;
+  id effReq = prepare_store_data_task(req, h, &done);
+  return orig_sess_data_task(self, _cmd, effReq, sp, activity, done);
+}
+
+// The one of the two this iOS has. Never both: where the newer one is there, the older may call it.
+static bool hook_sess_data_tasks() {
+  if (orig_sess_create || orig_sess_data_task) return false;
+  return hook_method("AMSURLSession", "createDataTaskWithRequest:signpostID:activity:dataTaskCreationCompletionHandler:requestCompletionHandler:", false, (IMP)hook_sess_create, (IMP*)&orig_sess_create) ||
+         hook_method("AMSURLSession", "dataTaskWithRequest:signpostID:activity:completionHandler:", false, (IMP)hook_sess_data_task, (IMP*)&orig_sess_data_task);
 }
 
 // Observe AMSAuthenticateTask result/error in store procs (zero PII)
@@ -4724,7 +4750,7 @@ void install_all_hooks() {
       added += hook_method("BRAccountNotificationPlugin", "account:willChangeWithType:inStore:oldAccount:", false, (IMP)hook_br_will_change, (IMP*)&orig_br_will_change);
       added += hook_method("BRAccountNotificationPlugin", "account:didChangeWithType:inStore:oldAccount:", false, (IMP)hook_br_did_change, (IMP*)&orig_br_did_change);
       added += hook_method("AMSUserAgent", "_sharedComponentFairPlayDeviceType", false, (IMP)hook_fp_devtype_dt1, nullptr);
-      added += hook_method("AMSURLSession", "createDataTaskWithRequest:signpostID:activity:dataTaskCreationCompletionHandler:requestCompletionHandler:", false, (IMP)hook_sess_create, (IMP*)&orig_sess_create);
+      added += hook_sess_data_tasks();
       added += hook_method("AMSAuthenticateTask", "performAuthentication", false, (IMP)hook_ams_auth_perform, (IMP*)&orig_ams_auth_perform);
     } else {
       // Storefront fallback, local iTunes account guards, media token & icon fixes
@@ -4737,7 +4763,7 @@ void install_all_hooks() {
       added += hook_method("ACAccountStore", "_ams_localiTunesAccountForAccountMediaType:updateStorefront:", false, (IMP)hook_acct_for_media, (IMP*)&orig_acct_for_media);
       added += hook_method("ACAccountStore", "_updateStorefrontInLocalAccount:", false, (IMP)hook_update_sf, (IMP*)&orig_update_sf);
       added += hook_method("NSMutableURLRequest", "ams_addCookiesForAccount:clientInfo:bag:cleanupGlobalCookies:", false, (IMP)hook_add_cookies4, (IMP*)&orig_add_cookies4);
-      added += hook_method("AMSURLSession", "createDataTaskWithRequest:signpostID:activity:dataTaskCreationCompletionHandler:requestCompletionHandler:", false, (IMP)hook_sess_create, (IMP*)&orig_sess_create);
+      added += hook_sess_data_tasks();
       added += hook_method("AMSMediaTokenService", "fetchMediaToken", false, (IMP)hook_fetch_media_token, (IMP*)&orig_fetch_media_token);
       added += hook_method("AMSURLResult", "data", false, (IMP)hook_result_data, (IMP*)&orig_result_data);
       added += hook_method("AMSPurchaseRequestEncoder", "encodeRequest", false, (IMP)hook_ams_encode_purchase, (IMP*)&orig_ams_encode_purchase);
