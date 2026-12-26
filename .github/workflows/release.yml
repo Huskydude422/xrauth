@@ -59,10 +59,18 @@ jobs:
           echo "Package version: $VERSION (tag: $TAG, publish: $SHOULD_PUBLISH)"
 
   # macOS runner fallback: try each label in order and stop at the first that is
-  # available. A runner that cannot be provisioned (retired/unavailable label)
-  # fails its job, which triggers the next candidate via `if: result == 'failure'`.
-  # When one succeeds, the remaining candidates are skipped. To change the order
-  # or add a label, edit this chain and the `publish-sileo` gate below.
+  # available. A runner that cannot be provisioned either fails fast (retired
+  # label) or, under capacity constraints, is auto-cancelled after a queue
+  # timeout -- GitHub reports that as conclusion `cancelled` while the run stays
+  # `failure`, so each candidate fires on BOTH `failure` and `cancelled`. The
+  # `!cancelled()` guard still aborts the whole chain on a user-initiated cancel
+  # (which flips the cancelled() function to true).
+  #
+  # Order: macos-latest (default) -> macos-13 (Intel; a separate capacity pool,
+  # and the arm64 .deb cross-compiles fine on an Intel host, so it dodges arm64
+  # capacity crunches) -> macos-15 -> macos-14 (remaining arm64 fallbacks). The
+  # build cross-compiles identically on any host, so the runner choice does not
+  # affect the produced binaries. The build logic lives in build-macos.yml.
   build-macos-latest:
     needs: meta
     permissions:
@@ -76,9 +84,23 @@ jobs:
       prerelease: ${{ inputs.prerelease || false }}
     secrets: inherit
 
-  build-macos-15:
+  build-macos-13:
     needs: [meta, build-macos-latest]
-    if: ${{ !cancelled() && needs.build-macos-latest.result == 'failure' }}
+    if: ${{ !cancelled() && (needs.build-macos-latest.result == 'failure' || needs.build-macos-latest.result == 'cancelled') }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-macos.yml
+    with:
+      runner: macos-13
+      version: ${{ needs.meta.outputs.version }}
+      tag: ${{ needs.meta.outputs.tag }}
+      should_publish: ${{ needs.meta.outputs.should_publish }}
+      prerelease: ${{ inputs.prerelease || false }}
+    secrets: inherit
+
+  build-macos-15:
+    needs: [meta, build-macos-latest, build-macos-13]
+    if: ${{ !cancelled() && (needs.build-macos-latest.result == 'failure' || needs.build-macos-latest.result == 'cancelled') && (needs.build-macos-13.result == 'failure' || needs.build-macos-13.result == 'cancelled') }}
     permissions:
       contents: write
     uses: ./.github/workflows/build-macos.yml
@@ -91,8 +113,8 @@ jobs:
     secrets: inherit
 
   build-macos-14:
-    needs: [meta, build-macos-latest, build-macos-15]
-    if: ${{ !cancelled() && needs.build-macos-latest.result == 'failure' && needs.build-macos-15.result == 'failure' }}
+    needs: [meta, build-macos-latest, build-macos-13, build-macos-15]
+    if: ${{ !cancelled() && (needs.build-macos-latest.result == 'failure' || needs.build-macos-latest.result == 'cancelled') && (needs.build-macos-13.result == 'failure' || needs.build-macos-13.result == 'cancelled') && (needs.build-macos-15.result == 'failure' || needs.build-macos-15.result == 'cancelled') }}
     permissions:
       contents: write
     uses: ./.github/workflows/build-macos.yml
@@ -104,23 +126,9 @@ jobs:
       prerelease: ${{ inputs.prerelease || false }}
     secrets: inherit
 
-  build-macos-13:
-    needs: [meta, build-macos-latest, build-macos-15, build-macos-14]
-    if: ${{ !cancelled() && needs.build-macos-latest.result == 'failure' && needs.build-macos-15.result == 'failure' && needs.build-macos-14.result == 'failure' }}
-    permissions:
-      contents: write
-    uses: ./.github/workflows/build-macos.yml
-    with:
-      runner: macos-13
-      version: ${{ needs.meta.outputs.version }}
-      tag: ${{ needs.meta.outputs.tag }}
-      should_publish: ${{ needs.meta.outputs.should_publish }}
-      prerelease: ${{ inputs.prerelease || false }}
-    secrets: inherit
-
   publish-sileo:
-    needs: [meta, build-macos-latest, build-macos-15, build-macos-14, build-macos-13]
-    if: ${{ !cancelled() && needs.meta.outputs.should_publish == 'true' && (needs.build-macos-latest.result == 'success' || needs.build-macos-15.result == 'success' || needs.build-macos-14.result == 'success' || needs.build-macos-13.result == 'success') }}
+    needs: [meta, build-macos-latest, build-macos-13, build-macos-15, build-macos-14]
+    if: ${{ !cancelled() && needs.meta.outputs.should_publish == 'true' && (needs.build-macos-latest.result == 'success' || needs.build-macos-13.result == 'success' || needs.build-macos-15.result == 'success' || needs.build-macos-14.result == 'success') }}
     uses: ./.github/workflows/sileo-repo.yml
     with:
       include_prereleases: ${{ inputs.prerelease || false }}
