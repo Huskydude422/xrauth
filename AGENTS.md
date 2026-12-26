@@ -25,7 +25,7 @@
 | `src/selftest.m` (~70 LOC) | On-device smoke test for `:6969` endpoints & `AKAnisetteProvisioningController`. |
 | `pkg/var/jb/...` | LaunchDaemon plists (`anisetted`, `nacd`) and `AuthCompat.plist` process allowlist. |
 | `tools/` | `macos_nac_relay.m` (Mac loopback NAC fallback) and `nac_arm64_proto.cpp` (host ARM64 NAC prototype CLI). |
-| `scripts/build_sileo_repo.py`, `repo/`, `.github/workflows/` | Sileo APT repo generator, landing page/depiction, and GitHub Actions release (`release.yml`) & Pages (`sileo-repo.yml`) workflows. |
+| `.github/workflows/release.yml` | GitHub Actions build and GitHub Release. No Sileo repository is hosted: `scripts/build_sileo_repo.py` and `repo/` are unused. |
 | `DEBIAN/preinst`, `DEBIAN/postrm` | Divert ElleKit's `TweakInject.dylib` on install and restore it on removal. |
 | `DEBIAN/control`, `build.sh`, `build_deps.sh`, `fetch_deps.sh`, `deploy.sh` | Packaging metadata, dependency fetching/patching, cross-build, and adb deploy scripts. |
 

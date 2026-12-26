@@ -31,26 +31,18 @@
 
 ## Installation
 
-### Option 1: Install via Sileo Repository (Recommended)
+### Option 1: Install the `.deb` Package
 
-1. Open **Sileo** inside iDroid → **Sources** → **`+`** and add:
-   ```text
-   https://iauth.cc/
-   ```
-   *(Or open that URL in Safari and tap **Add to Sileo**.)*
-2. Search for **iDroid Apple Auth** (`dev.idroid.ext.appleauth`) and tap **Get** → **Confirm**.
-3. **Restart iDroid** so the background services and compatibility hooks start cleanly.
+This fork has no Sileo repository. The original project's packages are for the iPhone 14 (`arm64e`) and do not load on the iPad 6.
 
-### Option 2: Install a `.deb` Package Manually
-
-1. Download the latest `dev.idroid.ext.appleauth_<version>_iphoneos-arm64.deb` from [GitHub Releases](https://github.com/tiann/iauth/releases) (or build it from source—see Option 3).
+1. Download the latest `dev.idroid.ext.appleauth_<version>_iphoneos-arm64.deb` from [GitHub Releases](https://github.com/Huskydude422/xrauth/releases) (or build it from source—see Option 2).
 2. Install it inside iDroid using **Sileo** or `dpkg -i`:
    ```sh
    dpkg -i /path/to/dev.idroid.ext.appleauth_<version>_iphoneos-arm64.deb
    ```
 3. **Restart iDroid**.
 
-### Option 3: Build from Source & Deploy via `adb`
+### Option 2: Build from Source & Deploy via `adb`
 
 Requires macOS with Xcode iOS SDK, `cmake`, `git`, `curl`, `python3`, and `adb`:
 

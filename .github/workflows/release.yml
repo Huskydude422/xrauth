@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "Create/update GitHub Release and publish to Sileo repository (uncheck for build-only dry run)"
+        description: "Create/update the GitHub Release (uncheck for build-only dry run)"
         type: boolean
         default: true
       prerelease:
@@ -17,8 +17,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 jobs:
   build:
@@ -150,10 +148,10 @@ jobs:
             NOTES="$(cat <<EOF
           ## iDroid Apple Auth ${TAG}
 
-          Standalone Apple Account, iCloud (with 2FA), and App Store compatibility package (\`dev.idroid.ext.appleauth\`) for **iDroid** (rootless \`/var/jb\`).
+          Standalone Apple Account, iCloud (with 2FA), and App Store compatibility package (\`dev.idroid.ext.appleauth\`) for **xrDroid/iDroid** with the **iPad (6th generation)** on iPadOS 17.7.12 (rootless \`/var/jb\`).
 
-          - **Sileo Repository**: Add \`https://iauth.cc/\` in Sileo
-          - **Manual Install**: Download the attached \`.deb\`, install via Sileo or \`dpkg -i\`, and **restart iDroid**
+          - **Install**: download the attached \`.deb\`, open it in Sileo or run \`dpkg -i\`, and **restart iDroid**
+          - This fork has no Sileo repository. The original project's packages are for the iPhone 14 (arm64e) and do not load on the iPad 6.
           - **SHA-256**: \`${SHA256}\`
           EOF
           )"
@@ -164,14 +162,3 @@ jobs:
               --generate-notes \
               $EXTRA_ARGS
           fi
-
-  publish-sileo:
-    needs: build
-    if: needs.build.outputs.should_publish == 'true'
-    uses: ./.github/workflows/sileo-repo.yml
-    with:
-      include_prereleases: ${{ inputs.prerelease || false }}
-    permissions:
-      contents: read
-      pages: write
-      id-token: write

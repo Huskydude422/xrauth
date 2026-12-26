@@ -62,14 +62,13 @@ ANDROID_SERIAL=<device-serial> ./deploy.sh --no-launch
 
 Alternatively, copy the `.deb` into the device and install it through Sileo or `dpkg -i` inside booted iOS, then reboot iDroid.
 
-## Automated Release & Sileo Repository Publishing (GitHub Actions)
+## Automated Release (GitHub Actions)
 
-Building `.deb` packages, publishing GitHub Releases, and updating the Sileo APT repository (`https://iauth.cc/`) are fully automated via two workflows:
+Building `.deb` packages and publishing GitHub Releases is automated. This fork hosts no Sileo repository: the workflow that published one is removed, and `scripts/build_sileo_repo.py` and `repo/` are unused leftovers of the original project.
 
 - **`.github/workflows/release.yml`** (single macOS build; runner chosen by a repository variable):
   1. Triggered automatically on pushing a `v*` tag (e.g. `git tag v0.4.4 && git push origin v0.4.4`) or manually via **Actions → Build & Release → Run workflow** (with an optional build-only dry-run mode).
   2. The `build` job runs on `${{ vars.MAC_RUNNER || 'macos-latest' }}`. It verifies the tag matches `Version:` in `DEBIAN/control`, caches compiled `deps/` + `build/deps/`, runs `./build.sh`, verifies every binary is pure `arm64` (no `arm64e` slice), and creates/updates the GitHub Release with the `.deb` asset.
-  3. Automatically invokes `.github/workflows/sileo-repo.yml` to republish the Sileo repository to GitHub Pages.
 
   **Picking a macOS runner when the default is unavailable.** macOS-arm64 hosted runners are sometimes capacity-constrained; a build then fails with `The job was not acquired by Runner of type hosted ...`. The runner label is the repository variable **`MAC_RUNNER`** so it can be changed without editing the workflow:
 
@@ -86,18 +85,7 @@ Building `.deb` packages, publishing GitHub Releases, and updating the Sileo APT
   ```
 
   The runner choice does not affect the produced binaries — the build cross-compiles to `arm64-apple-ios17.0` regardless of host architecture.
-- **`.github/workflows/sileo-repo.yml`** (`ubuntu-latest`):
-  - Downloads all `.deb` release assets, runs `scripts/build_sileo_repo.py` to generate `Packages`, `Packages.{gz,bz2,xz}`, `Release`, `index.html`, and Sileo Native Depictions (`repo/depiction/*.json`), and deploys to `https://iauth.cc/`.
 
 Typical release flow:
 1. Bump `Version:` in `DEBIAN/control`, commit, and push to `main`.
 2. Tag and push: `git tag v<Version> && git push origin v<Version>` (or trigger **Build & Release** manually in GitHub Actions).
-
-To test Sileo repository generation locally against built packages:
-
-```sh
-python3 scripts/build_sileo_repo.py \
-  --debs-dir out \
-  --out-dir out/sileo-repo \
-  --static-dir repo
-```
