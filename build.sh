@@ -105,6 +105,11 @@ plutil -lint \
 
 cp "$DIR/DEBIAN/control" "$CTRL/control"
 chmod 0644 "$CTRL/control"
+for script in preinst postrm; do
+  sh -n "$DIR/DEBIAN/$script"
+  cp "$DIR/DEBIAN/$script" "$CTRL/$script"
+  chmod 0755 "$CTRL/$script"
+done
 
 COPYFILE_DISABLE=1 tar --format=ustar --no-xattrs --uid=0 --gid=0 --uname=root --gname=wheel \
   -czf "$OUT/control.tar.gz" -C "$CTRL" .

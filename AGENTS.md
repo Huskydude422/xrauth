@@ -21,11 +21,12 @@
 | `src/auth_compat.mm` (~4.9k LOC) | ObjC hooks for AuthKit, AppleAccount, Keychain/CDP, MobileActivation, Storefront, AMS, Mescal, KBSYNC, purchase & download. |
 | `src/idroid_anisetted.mm` (~1.5k LOC) | Local HTTP daemon (`:6969`) for GSA Anisette, Store AMD, per-DSID MD, KBSYNC, SAP-200 (`apple-auth` + MbedTLS). |
 | `src/idroid_nacd.mm` (~1.5k LOC) | Standalone on-device Absinthe/NAC daemon (`:19836`, pure `arm64`, Unicorn W^X + `iOSStore`). |
-| `src/tweak_inject.mm` (~290 LOC) | Rootless tweak loader (`AuthCompat.plist` filter) + `DYLD_INTERPOSE` (Keychain `akpu->cku`, FairPlay Mach/XPC short-circuit). |
+| `src/tweak_inject.mm` (~300 LOC) | Rootless tweak loader (`AuthCompat.plist` filter; hands over to ElleKit's injector when installed) + `DYLD_INTERPOSE` (Keychain `akpu->cku`, FairPlay Mach/XPC short-circuit). |
 | `src/selftest.m` (~70 LOC) | On-device smoke test for `:6969` endpoints & `AKAnisetteProvisioningController`. |
 | `pkg/var/jb/...` | LaunchDaemon plists (`anisetted`, `nacd`) and `AuthCompat.plist` process allowlist. |
 | `tools/` | `macos_nac_relay.m` (Mac loopback NAC fallback) and `nac_arm64_proto.cpp` (host ARM64 NAC prototype CLI). |
 | `scripts/build_sileo_repo.py`, `repo/`, `.github/workflows/` | Sileo APT repo generator, landing page/depiction, and GitHub Actions release (`release.yml`) & Pages (`sileo-repo.yml`) workflows. |
+| `DEBIAN/preinst`, `DEBIAN/postrm` | Divert ElleKit's `TweakInject.dylib` on install and restore it on removal. |
 | `DEBIAN/control`, `build.sh`, `build_deps.sh`, `fetch_deps.sh`, `deploy.sh` | Packaging metadata, dependency fetching/patching, cross-build, and adb deploy scripts. |
 
 ## Common Commands

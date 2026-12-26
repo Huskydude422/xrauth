@@ -4,6 +4,9 @@
 //   1. Keychain akpu/SecAccessControl -> cku remap (auth & store processes)
 //   2. FairPlay Mach/XPC lookup short-circuit (store processes, since fairplayd.H2 is disabled)
 //
+// The interposes only work in the library dyld inserts at launch, so this one has to be
+// TweakInject.dylib. Where ElleKit is installed it leaves the loading of tweaks to ElleKit.
+//
 // For non-matching processes (including SpringBoard and unrelated apps), every hook
 // returns immediately with near-zero overhead.
 
@@ -256,6 +259,12 @@ __attribute__((constructor))
 static void tweakinject_loader_init(void) {
   const char *prog = getprogname();
   if (!prog || strcmp(prog, "launchd") == 0 || strncmp(prog, "idroid-", 7) == 0) return;
+
+  // With ElleKit installed, its injector loads every tweak (AuthCompat too): it knows filters
+  // this loader does not, such as the bundles of loaded frameworks. The package diverts
+  // ElleKit's own TweakInject.dylib link, never the injector it points to.
+  static const char *const kElleKitInjector = "/var/jb/usr/lib/ellekit/libinjector.dylib";
+  if (access(kElleKitInjector, R_OK) == 0 && dlopen(kElleKitInjector, RTLD_NOW | RTLD_GLOBAL)) return;
 
   char bid_buf[256] = {0};
   CFBundleRef main_bundle = CFBundleGetMainBundle();

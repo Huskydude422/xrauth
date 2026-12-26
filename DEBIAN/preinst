@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ElleKit owns TweakInject.dylib too: move its copy aside, so that dpkg can unpack ours.
+set -e
+PATH="/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/var/jb/sbin:$PATH"
+export PATH
+
+case "$1" in
+  install|upgrade)
+    dpkg-divert --package dev.idroid.ext.appleauth --rename \
+      --divert /var/jb/usr/lib/TweakInject.dylib.ellekit \
+      --add /var/jb/usr/lib/TweakInject.dylib
+    ;;
+esac
+exit 0
