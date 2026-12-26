@@ -1,0 +1,66 @@
+diff --git a/app/src/main/cpp/core/plist.cpp b/app/src/main/cpp/core/plist.cpp
+index 0f7cd71..59558a2 100644
+--- a/app/src/main/cpp/core/plist.cpp
++++ b/app/src/main/cpp/core/plist.cpp
+@@ -15,12 +15,15 @@
+ #include <algorithm>
+ #include <charconv>
+ #include <cmath>
++#include <cstdlib>
+ #include <cstring>
+ #include "core/fmt.h"
+ #include <limits>
++#include <string>
+ #include <system_error>
+ #include <deque>
+ #include <unordered_map>
++#include <xlocale.h>
+ 
+ #include "core/error.h"
+ 
+@@ -410,7 +413,6 @@ std::optional<double> parse_rust_f64(std::string_view s) {
+         while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i, ++frac_digits;
+     }
+     if (int_digits + frac_digits == 0) return std::nullopt;
+-    size_t mantissa_end = i;
+     if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+         ++i;
+         if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+@@ -419,34 +421,9 @@ std::optional<double> parse_rust_f64(std::string_view s) {
+         if (exp_digits == 0) return std::nullopt;
+     }
+     if (i != s.size()) return std::nullopt;
+-    double value = 0;
+-    auto result = std::from_chars(s.data(), s.data() + s.size(), value, std::chars_format::general);
+-    if (result.ec == std::errc::result_out_of_range) {
+-        // Overflow -> infinity, underflow -> zero (Rust saturates).
+-        bool overflow;
+-        size_t first_nonzero = s.find_first_of("123456789");
+-        if (first_nonzero == std::string_view::npos || first_nonzero >= mantissa_end) {
+-            overflow = false;
+-        } else {
+-            int64_t point = int64_t(s.find('.') < mantissa_end ? s.find('.') : mantissa_end);
+-            int64_t magnitude = int64_t(first_nonzero) < point ? point - int64_t(first_nonzero) - 1
+-                                                                : point - int64_t(first_nonzero);
+-            int64_t exponent = 0;
+-            if (mantissa_end < s.size()) {
+-                std::string_view exp_text = s.substr(mantissa_end + 1);
+-                bool exp_negative = !exp_text.empty() && exp_text[0] == '-';
+-                if (!exp_text.empty() && (exp_text[0] == '+' || exp_text[0] == '-')) exp_text.remove_prefix(1);
+-                for (char c : exp_text) {
+-                    exponent = std::min<int64_t>(exponent * 10 + (c - '0'), 1'000'000'000);
+-                }
+-                if (exp_negative) exponent = -exponent;
+-            }
+-            overflow = magnitude + exponent > 0;
+-        }
+-        value = overflow ? std::numeric_limits<double>::infinity() : 0.0;
+-    } else if (result.ec != std::errc() || result.ptr != s.data() + s.size()) {
+-        return std::nullopt;
+-    }
++    // libc++'s floating-point std::from_chars needs iOS 26. The text is already a plain
++    // decimal, and strtod in the C locale saturates like Rust: infinity, or toward zero.
++    const double value = strtod_l(std::string(s).c_str(), nullptr, LC_C_LOCALE);
+     return negative ? -value : value;
+ }
+ 

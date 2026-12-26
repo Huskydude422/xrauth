@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Fetch and verify pinned third-party dependency sources under deps/:
 #   - apple-auth/apple-auth (v0.1.3, MIT) + patches/apple-auth-per-dsid.patch
-#   - WindySha/iOSStore (MIT; core/emu/assets/sap subset)
+#   - WindySha/iOSStore (MIT; core/emu/assets/sap/fairplay subset) + patches/iosstore-ios17-strtod.patch
 #   - unicorn-engine/unicorn (v2.1.1, GPL-2.0-or-later)
 #   - Mbed-TLS/mbedtls (v3.6.2, Apache-2.0)
 set -eu
@@ -42,17 +42,23 @@ fetch_git_sha() {
   git -C "$dst" checkout -q FETCH_HEAD
 }
 
+apply_patch() {
+  dst="$1"
+  patch="$DIR/patches/$2"
+  if git -C "$dst" apply --reverse --check "$patch" 2>/dev/null; then
+    echo "==> $2 already applied"
+  else
+    echo "==> Applying patches/$2..."
+    git -C "$dst" apply --check "$patch"
+    git -C "$dst" apply "$patch"
+  fi
+}
+
 fetch_git_sha "$DEPS/apple-auth" "$APPLE_AUTH_URL" "$APPLE_AUTH_SHA" "apple-auth"
-PATCH="$DIR/patches/apple-auth-per-dsid.patch"
-if git -C "$DEPS/apple-auth" apply --reverse --check "$PATCH" 2>/dev/null; then
-  echo "==> apple-auth patch already applied"
-else
-  echo "==> Applying patches/apple-auth-per-dsid.patch..."
-  git -C "$DEPS/apple-auth" apply --check "$PATCH"
-  git -C "$DEPS/apple-auth" apply "$PATCH"
-fi
+apply_patch "$DEPS/apple-auth" "apple-auth-per-dsid.patch"
 
 fetch_git_sha "$DEPS/iOSStore" "$IOSSTORE_URL" "$IOSSTORE_SHA" "iOSStore"
+apply_patch "$DEPS/iOSStore" "iosstore-ios17-strtod.patch"
 fetch_git_sha "$DEPS/unicorn-2.1.1" "$UNICORN_URL" "$UNICORN_SHA" "unicorn-2.1.1"
 
 MBED_DIR="$DEPS/mbedtls-${MBEDTLS_VER}"
