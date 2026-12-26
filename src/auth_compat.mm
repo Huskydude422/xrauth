@@ -89,6 +89,7 @@ bool g_is_cdpd = false;
 bool g_is_mad = false;
 bool g_is_fmfd = false;
 bool g_is_findmy_app = false;
+bool g_is_cloudd = false;
 bool g_wants_baa_hooks = false;
 bool g_wants_aa_hooks = false;
 bool g_wants_icloud_align = false;
@@ -1440,6 +1441,39 @@ static void hook_fm_cmd_set_request(id self, SEL _cmd, id request) {
     }
   }
   if (orig_fm_cmd_set_request) orig_fm_cmd_set_request(self, _cmd, request);
+}
+
+// cloudd (CloudKit: Notes, Reminders, iCloud Keychain, ...) builds its requests itself, with the
+// device's own X-MMe-Client-Info. The account's token was issued to the aligned identity, so even
+// the first request of each container is refused, and cloudd asks accountsd for another token
+// without end. _loadRequest: gets the finished request and makes the network task of it.
+static void (*orig_ckd_load_request)(id, SEL, id) = nullptr;
+static void hook_ckd_load_request(id self, SEL _cmd, id request) {
+  if ([request isKindOfClass:[NSURLRequest class]]) {
+    NSMutableURLRequest* mreq = [(NSURLRequest*)request mutableCopy];
+    if (mreq) {
+      apply_gsa_identity_to_mreq(mreq, nil, "cloudd");
+      request = mreq;
+    }
+  }
+  if (orig_ckd_load_request) orig_ckd_load_request(self, _cmd, request);
+}
+
+// How CloudKit's servers answer: status, host and path only.
+static void (*orig_ckd_did_response)(id, SEL, id, id, id, id) = nullptr;
+static void hook_ckd_did_response(id self, SEL _cmd, id session, id task, id response, id completion) {
+  if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
+    NSHTTPURLResponse* hr = (NSHTTPURLResponse*)response;
+    static std::atomic<uint32_t> s_ok{0};
+    static std::atomic<uint32_t> s_refused{0};
+    bool refused = hr.statusCode >= 400;
+    uint32_t n = (refused ? s_refused : s_ok).fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 20 || (n % 100) == 0) {
+      logf("CloudKit %s #%u http=%ld host=%s path=%s", refused ? "refused" : "ok", n,
+           static_cast<long>(hr.statusCode), hr.URL.host.UTF8String ?: "?", hr.URL.path.UTF8String ?: "/");
+    }
+  }
+  if (orig_ckd_did_response) orig_ckd_did_response(self, _cmd, session, task, response, completion);
 }
 
 // The Find My app asks for people (fmfmobile) and devices (fmipmobile) itself, through FMNetworking
@@ -5001,6 +5035,10 @@ void install_all_hooks() {
     if (g_is_fmfd) {
       added += hook_method("FMCommandBase", "setRequest:", false, (IMP)hook_fm_cmd_set_request, (IMP*)&orig_fm_cmd_set_request);
     }
+    if (g_is_cloudd) {
+      added += hook_method("CKDURLRequest", "_loadRequest:", false, (IMP)hook_ckd_load_request, (IMP*)&orig_ckd_load_request);
+      added += hook_method("CKDURLRequest", "URLSession:dataTask:didReceiveResponse:completionHandler:", false, (IMP)hook_ckd_did_response, (IMP*)&orig_ckd_did_response);
+    }
     if (g_is_findmy_app) {
       added += hook_method("NSURLSession", "dataTaskWithRequest:", false, (IMP)hook_fma_data, (IMP*)&orig_fma_data);
       added += hook_method("NSURLSession", "dataTaskWithRequest:completionHandler:", false, (IMP)hook_fma_data_done, (IMP*)&orig_fma_data_done);
@@ -5233,12 +5271,13 @@ static void auth_compat_init(void) {
   g_is_mad = (strcmp(g_proc, "mobileactivationd") == 0);
   g_is_fmfd = (strcmp(g_proc, "fmfd") == 0);
   g_is_findmy_app = (strcmp(g_proc, "FindMy") == 0);
+  g_is_cloudd = (strcmp(g_proc, "cloudd") == 0);
 
   g_wants_baa_hooks = g_is_akd || g_is_preferences || g_is_appleaccountd || g_is_accountsd || g_is_appstore;
   g_wants_aa_hooks = g_is_preferences || g_is_appleaccountd || g_is_accountsd ||
                      strcmp(g_proc, "ind") == 0 || strcmp(g_proc, "familycircled") == 0 ||
                      g_is_fmfd || g_is_findmy_app;
-  g_wants_icloud_align = g_wants_aa_hooks;
+  g_wants_icloud_align = g_wants_aa_hooks || g_is_cloudd;
   g_wants_aa_token_align = g_is_preferences || g_is_appleaccountd || g_is_accountsd;
 
   if (!g_is_auth_proc && !g_is_store_proc) return;
