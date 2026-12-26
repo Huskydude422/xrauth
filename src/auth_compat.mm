@@ -402,6 +402,7 @@ bool url_is_gsa_host(NSString* urlStr) {
   NSString* host = u.host.lowercaseString;
   if (!host) return false;
   return [host isEqualToString:@"gsa.apple.com"] ||
+         [host isEqualToString:@"gsa-gpk.apple.com"] ||  // the account's device list, for iCloud Keychain
          [host isEqualToString:@"gsas.apple.com"] ||
          [host isEqualToString:@"idmsa.apple.com"];
 }
@@ -1478,7 +1479,7 @@ static void hook_ckd_did_response(id self, SEL _cmd, id session, id task, id res
 }
 
 // Why CloudKit, the escrow proxy or the join of the circle fail: the domain and code of every
-// NSError made in cloudd, com.apple.sbd and cdpd, each once and then at every 50th. Never the
+// NSError made in cloudd, com.apple.sbd, cdpd and akd, each once and then at every 50th. Never the
 // userInfo, which can hold names and records.
 static void* (*orig_err_init)(void*, SEL, void*, long, void*) = nullptr;
 static void* hook_err_init(void* self, SEL _cmd, void* domain, long code, void* info) {
@@ -5141,7 +5142,7 @@ void install_all_hooks() {
   }
 
   if (g_is_auth_proc) added += hook_circle_resets();
-  if (g_is_cloudd || g_is_cdpd || g_is_sbd) {
+  if (g_is_cloudd || g_is_cdpd || g_is_sbd || g_is_akd) {
     added += hook_method("NSError", "initWithDomain:code:userInfo:", false, (IMP)hook_err_init, (IMP*)&orig_err_init);
   }
   if (g_is_sbd) {
