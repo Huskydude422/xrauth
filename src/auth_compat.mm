@@ -1423,32 +1423,20 @@ static void hook_aa_add_devid_hdr(id self, SEL _cmd) {
   }
 }
 
-// fmfd (Share My Location, iOS 17) gives its own requests X-MMe-Client-Info itself, through
-// FMCore and not AppleAccount. Its token was issued to the aligned identity: with the device's
-// own, fmfmobile.icloud.com answers 401. Aligned as the header is set, whichever way it is.
-static __thread int t_in_fmfd_align = 0;
-
-static void align_fmfd_request(NSMutableURLRequest* req) {
-  if (t_in_fmfd_align != 0) return;
-  t_in_fmfd_align++;
-  apply_gsa_identity_to_mreq(req, nil, "fmfd");
-  t_in_fmfd_align--;
-}
-
-static void (*orig_fmfd_set_hdr)(id, SEL, NSString*, NSString*) = nullptr;
-static void hook_fmfd_set_hdr(id self, SEL _cmd, NSString* value, NSString* field) {
-  if (orig_fmfd_set_hdr) orig_fmfd_set_hdr(self, _cmd, value, field);
-  if ([field isKindOfClass:[NSString class]] &&
-      ([field caseInsensitiveCompare:@"X-MMe-Client-Info"] == NSOrderedSame ||
-       [field caseInsensitiveCompare:@"X-Mme-Device-Id"] == NSOrderedSame)) {
-    align_fmfd_request((NSMutableURLRequest*)self);
+// fmfd (Share My Location, iOS 17) sends its own requests through FMCore, not AppleAccount, and
+// gives them X-MMe-Client-Info itself. Its token was issued to the aligned identity: with the
+// device's own, fmfmobile.icloud.com answers 401. FMCommandBase's sendRequest hands the finished
+// request to setRequest: and sends what it holds.
+static void (*orig_fm_cmd_set_request)(id, SEL, id) = nullptr;
+static void hook_fm_cmd_set_request(id self, SEL _cmd, id request) {
+  if ([request isKindOfClass:[NSURLRequest class]]) {
+    NSMutableURLRequest* mreq = [(NSURLRequest*)request mutableCopy];
+    if (mreq) {
+      apply_gsa_identity_to_mreq(mreq, nil, "fmfd");
+      request = [mreq copy];
+    }
   }
-}
-
-static void (*orig_fmfd_set_all_hdrs)(id, SEL, NSDictionary*) = nullptr;
-static void hook_fmfd_set_all_hdrs(id self, SEL _cmd, NSDictionary* fields) {
-  if (orig_fmfd_set_all_hdrs) orig_fmfd_set_all_hdrs(self, _cmd, fields);
-  if (dict_get_ci(fields, @"X-MMe-Client-Info") != nil) align_fmfd_request((NSMutableURLRequest*)self);
+  if (orig_fm_cmd_set_request) orig_fm_cmd_set_request(self, _cmd, request);
 }
 
 // WebView / ResourceLoadDelegate / RUIHTTPRequest header alignment
@@ -4683,8 +4671,7 @@ void install_all_hooks() {
       added += hook_method("AAURLSessionContext", "URLSession:task:getAppleIDHeadersForResponse:completionHandler:", false, (IMP)hook_aa_ctx_appleid_hdrs, (IMP*)&orig_aa_ctx_appleid_hdrs);
     }
     if (g_is_fmfd) {
-      added += hook_method("NSMutableURLRequest", "setValue:forHTTPHeaderField:", false, (IMP)hook_fmfd_set_hdr, (IMP*)&orig_fmfd_set_hdr);
-      added += hook_method("NSMutableURLRequest", "setAllHTTPHeaderFields:", false, (IMP)hook_fmfd_set_all_hdrs, (IMP*)&orig_fmfd_set_all_hdrs);
+      added += hook_method("FMCommandBase", "setRequest:", false, (IMP)hook_fm_cmd_set_request, (IMP*)&orig_fm_cmd_set_request);
     }
     if (g_wants_aa_token_align) {
       added += hook_method("AALoginDelegatesRequest", "urlRequest", false, (IMP)hook_aa_login_delegates_url_req, (IMP*)&orig_aa_login_delegates_url_req);
