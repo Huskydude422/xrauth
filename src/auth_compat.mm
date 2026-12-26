@@ -3708,6 +3708,52 @@ static bool hook_sess_data_tasks() {
          hook_method("AMSURLSession", "dataTaskWithRequest:signpostID:activity:completionHandler:", false, (IMP)hook_sess_data_task, (IMP*)&orig_sess_data_task);
 }
 
+// What auth.itunes.apple.com says when it refuses (HTTP 4xx, 5xx): AMS turns it into an error that
+// keeps the status alone. Logs the User-Agent that really went out, which AMSURLSession may encode
+// again after rewrite_store_request, the headers that say why, and the start of a body that names
+// nobody (a rate limit's is one line).
+static bool store_auth_refusal(id task, NSHTTPURLResponse** out) {
+  if (![task isKindOfClass:[NSURLSessionTask class]]) return false;
+  id r = [(NSURLSessionTask*)task response];
+  if (![r isKindOfClass:[NSHTTPURLResponse class]]) return false;
+  NSHTTPURLResponse* hr = (NSHTTPURLResponse*)r;
+  if (hr.statusCode < 400 || ![hr.URL.host.lowercaseString isEqualToString:@"auth.itunes.apple.com"]) return false;
+  *out = hr;
+  return true;
+}
+
+static void (*orig_sess_did_response)(id, SEL, id, id, id, id) = nullptr;
+static void hook_sess_did_response(id self, SEL _cmd, id session, id task, id response, id completion) {
+  if ([response isKindOfClass:[NSHTTPURLResponse class]] && [task isKindOfClass:[NSURLSessionTask class]]) {
+    NSHTTPURLResponse* hr = (NSHTTPURLResponse*)response;
+    if (hr.statusCode >= 400 && [hr.URL.host.lowercaseString isEqualToString:@"auth.itunes.apple.com"]) {
+      NSString* ua = [[(NSURLSessionTask*)task currentRequest] valueForHTTPHeaderField:@"User-Agent"];
+      NSString* ra = [hr valueForHTTPHeaderField:@"Retry-After"];
+      NSString* action = [hr valueForHTTPHeaderField:@"X-Apple-AMD-Action"];
+      logf("StoreRefusal http=%ld path=%s sentUa=%.60s ra=%s amdAction=%s hkeys=[%s]", static_cast<long>(hr.statusCode),
+           hr.URL.path.UTF8String ?: "/", ua.UTF8String ?: "none", ra.UTF8String ?: "none",
+           action.UTF8String ?: "none", join_key_names(hr.allHeaderFields).UTF8String ?: "none");
+    }
+  }
+  if (orig_sess_did_response) orig_sess_did_response(self, _cmd, session, task, response, completion);
+}
+
+static void (*orig_sess_did_data)(id, SEL, id, id, id) = nullptr;
+static void hook_sess_did_data(id self, SEL _cmd, id session, id task, id data) {
+  NSHTTPURLResponse* hr = nil;
+  if (store_auth_refusal(task, &hr) && [data isKindOfClass:[NSData class]]) {
+    NSData* d = (NSData*)data;
+    NSString* body = [[NSString alloc] initWithData:[d subdataWithRange:NSMakeRange(0, MIN(d.length, (NSUInteger)240))]
+                                           encoding:NSUTF8StringEncoding];
+    const bool names_somebody = !body || [body containsString:@"@"];
+    NSString* line = [[body componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]
+        componentsJoinedByString:@" "];
+    logf("StoreRefusal body=%lu text=%s", static_cast<unsigned long>(d.length),
+         names_somebody ? "(not shown)" : (line.UTF8String ?: "none"));
+  }
+  if (orig_sess_did_data) orig_sess_did_data(self, _cmd, session, task, data);
+}
+
 // Observe AMSAuthenticateTask result/error in store procs (zero PII)
 static id (*orig_ams_auth_perform)(id, SEL) = nullptr;
 static id hook_ams_auth_perform(id self, SEL _cmd) {
@@ -4751,6 +4797,8 @@ void install_all_hooks() {
       added += hook_method("BRAccountNotificationPlugin", "account:didChangeWithType:inStore:oldAccount:", false, (IMP)hook_br_did_change, (IMP*)&orig_br_did_change);
       added += hook_method("AMSUserAgent", "_sharedComponentFairPlayDeviceType", false, (IMP)hook_fp_devtype_dt1, nullptr);
       added += hook_sess_data_tasks();
+      added += hook_method("AMSURLSession", "URLSession:dataTask:didReceiveResponse:completionHandler:", false, (IMP)hook_sess_did_response, (IMP*)&orig_sess_did_response);
+      added += hook_method("AMSURLSession", "URLSession:dataTask:didReceiveData:", false, (IMP)hook_sess_did_data, (IMP*)&orig_sess_did_data);
       added += hook_method("AMSAuthenticateTask", "performAuthentication", false, (IMP)hook_ams_auth_perform, (IMP*)&orig_ams_auth_perform);
     } else {
       // Storefront fallback, local iTunes account guards, media token & icon fixes
