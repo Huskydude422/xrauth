@@ -38,6 +38,7 @@ CLI flags supported by `idroid-nacd`:
 | `/var/jb/var/db/idroid-auth/md_<dsid>.bin` | Provisioned per-DSID Store V1 MD profile(s). |
 | `/var/jb/var/db/idroid-auth/storefront.txt` | Optional storefront override when signed out (default: `143465-19,29`). |
 | `/var/jb/var/db/idroid-auth/auth_native_mode.txt` | Optional `/auth/v1/native` rewrite mode override: `mac-fast` (default), `fast`, `itunes-ua`, or `off`. |
+| `/var/jb/var/db/idroid-auth/buy_mode.txt` | Optional: what App Store purchases say they are for: `configurator` (default), `mac` or `ipad`. |
 | `/var/jb/var/db/idroid-auth/AppleAccount_26A434` | On-demand extracted & SHA-256-verified macOS 27.0.1 (`26A434`) `AppleAccount` Mach-O (`4,771,992 B`, never bundled in `.deb`). |
 | `/var/jb/tmp/anisetted.log` (rotates to `.log.1` at 512 KB) | `idroid-anisetted` operational log (zero PII). |
 | `/var/jb/tmp/nacd.log` (rotates to `.log.1` at 512 KB) | `idroid-nacd` operational log (zero PII). |

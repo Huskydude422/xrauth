@@ -1962,27 +1962,67 @@ static BOOL hook_acd_mgr_set(id self, SEL _cmd, id item, id svc, id user, id grp
   return orig_acd_mgr_set ? orig_acd_mgr_set(self, _cmd, item, svc, user, grp, remap_accessibility_obj(acc), syncable, NO, remap_kc_options(opts), err) : NO;
 }
 
+// Joining the account's iCloud Keychain circle, which end-to-end encrypted data (the text of notes)
+// needs. iOS does it without a passcode of this device: it asks for one of another device, joins,
+// and leaves out this device's own escrow record. cdpd's state machine is only watched.
 static void (*orig_cdpd_handle_state)(id, SEL, id, id, void (^)(BOOL, BOOL, NSError*)) = nullptr;
 static void hook_cdpd_handle_state(id self, SEL _cmd, id ctx, id uiProvider, void (^completion)(BOOL, BOOL, NSError*)) {
-  if (uiProvider != nil) {
-    logf("cdpd: handleCloudDataProtectionState interactive -> short-circuit (YES, NO, nil)");
-    if (completion) {
-      void (^cb)(BOOL, BOOL, NSError*) = [completion copy];
-      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ cb(YES, NO, nil); });
-    }
-    return;
-  }
-  if (orig_cdpd_handle_state) orig_cdpd_handle_state(self, _cmd, ctx, uiProvider, completion);
+  logf("cdpd: handleCloudDataProtectionState start ui=%d", uiProvider != nil);
+  void (^cb)(BOOL, BOOL, NSError*) = [completion copy];
+  void (^wrap)(BOOL, BOOL, NSError*) = ^(BOOL enabled, BOOL finish, NSError* err) {
+    logf("cdpd: handleCloudDataProtectionState done enabled=%d finish=%d err=%s:%ld", enabled, finish,
+         err.domain.UTF8String ?: "none", static_cast<long>(err.code));
+    if (cb) cb(enabled, finish, err);
+  };
+  if (orig_cdpd_handle_state) orig_cdpd_handle_state(self, _cmd, ctx, uiProvider, wrap);
 }
 
 static void (*orig_cdpd_repair_cdp)(id, SEL, id, id, void (^)(BOOL, NSError*)) = nullptr;
 static void hook_cdpd_repair_cdp(id self, SEL _cmd, id ctx, id uiProvider, void (^completion)(BOOL, NSError*)) {
-  if (uiProvider != nil) {
-    logf("cdpd: repairCloudDataProtectionState interactive -> short-circuit");
-    reply_ok_bool_async(completion, YES);
-    return;
-  }
-  if (orig_cdpd_repair_cdp) orig_cdpd_repair_cdp(self, _cmd, ctx, uiProvider, completion);
+  logf("cdpd: repairCloudDataProtectionState start ui=%d", uiProvider != nil);
+  void (^cb)(BOOL, NSError*) = [completion copy];
+  void (^wrap)(BOOL, NSError*) = ^(BOOL ok, NSError* err) {
+    logf("cdpd: repairCloudDataProtectionState done ok=%d err=%s:%ld", ok,
+         err.domain.UTF8String ?: "none", static_cast<long>(err.code));
+    if (cb) cb(ok, err);
+  };
+  if (orig_cdpd_repair_cdp) orig_cdpd_repair_cdp(self, _cmd, ctx, uiProvider, wrap);
+}
+
+// Never from here: a reset of the end-to-end encrypted data makes a new circle, and every other
+// device of the account is out of it, its escrow records deleted. "Reset" in the join's own screens
+// ends in one of these. Each is refused, in every process this is loaded in.
+static void hook_refuse_reset_done(id, SEL _cmd, void (^completion)(BOOL, NSError*)) {
+  logf("iCloud Keychain: refused %s", sel_getName(_cmd));
+  if (!completion) return;
+  void (^cb)(BOOL, NSError*) = [completion copy];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    cb(NO, [NSError errorWithDomain:@"dev.idroid.ext.appleauth" code:1 userInfo:nil]);
+  });
+}
+static BOOL hook_refuse_reset(id, SEL _cmd) {
+  logf("iCloud Keychain: refused %s", sel_getName(_cmd));
+  return NO;
+}
+static id hook_refuse_new_circle(id, SEL _cmd) {
+  logf("iCloud Keychain: refused %s", sel_getName(_cmd));
+  return nil;
+}
+
+static int hook_circle_resets() {
+  int n = 0;
+  n += hook_method("CDPDStateMachine", "_resetAccountCDPStateWithCompletion:", false, (IMP)hook_refuse_reset_done, nullptr);
+  n += hook_method("CDPDSecureBackupController", "deleteAllBackupRecordsWithCompletion:", false, (IMP)hook_refuse_reset_done, nullptr);
+  for (const char* cls : {"CDPCircleProxyImpl", "CDPSOSCircleProxyImpl"})
+    for (const char* sel : {"requestToResetProtectedData:", "requestToResetCircle:", "resetToOffering:",
+                            "requestToResetCloudKitDataForReason:error:", "removeNonViewAwarePeers:"})
+      n += hook_method(cls, sel, false, (IMP)hook_refuse_reset, nullptr);
+  for (const char* sel : {"resetProtectedData:error:",
+                          "resetProtectedData:idmsTargetContext:idmsCuttlefishPassword:notifyIdMS:error:"})
+    n += hook_method("OTClique", sel, true, (IMP)hook_refuse_new_circle, nullptr);
+  for (const char* sel : {"newFriendsWithContextData:error:", "newFriendsWithContextData:resetReason:error:"})
+    n += hook_method("OTClique", sel, true, (IMP)hook_refuse_new_circle, nullptr);
+  return n;
 }
 
 static void (*orig_cdpd_repair_pdp)(id, SEL, id, id, void (^)(BOOL, NSError*)) = nullptr;
@@ -1995,23 +2035,11 @@ static void hook_cdpd_repair_pdp(id self, SEL _cmd, id ctx, id uiProvider, void 
   if (orig_cdpd_repair_pdp) orig_cdpd_repair_pdp(self, _cmd, ctx, uiProvider, completion);
 }
 
-static void (*orig_cdpd_should_repair)(id, SEL, id, BOOL, void (^)(BOOL, NSError*)) = nullptr;
-static void hook_cdpd_should_repair(id, SEL, id, BOOL, void (^completion)(BOOL, NSError*)) {
-  reply_ok_bool_async(completion, NO);
-}
-
-static void (*orig_cdpd_should_auth_repair)(id, SEL, id, BOOL, void (^)(BOOL, NSError*)) = nullptr;
-static void hook_cdpd_should_auth_repair(id, SEL, id, BOOL, void (^completion)(BOOL, NSError*)) {
-  reply_ok_bool_async(completion, NO);
-}
-
+// This device has no passcode to make an escrow record with.
 static void (*orig_cdpd_should_silent_escrow)(id, SEL, id, BOOL, void (^)(BOOL, NSError*)) = nullptr;
 static void hook_cdpd_should_silent_escrow(id, SEL, id, BOOL, void (^completion)(BOOL, NSError*)) {
   reply_ok_bool_async(completion, NO);
 }
-
-static BOOL (*orig_cdpd_allow_enroll)(id, SEL) = nullptr;
-static BOOL hook_cdpd_allow_enroll(id, SEL) { return NO; }
 
 // ============================================================================
 // PART 4: App Store / Store / AMS / Mescal / FairPlay-guard / MediaToken hooks
@@ -2173,7 +2201,8 @@ static NSString* const kMacStoreUA =
 // What a purchase says it is for. The store session is a Mac's (SAP-200, dt:1), and as the Mac App
 // Store it refuses every app its developer keeps from Macs ("App Not Compatible"). Apple
 // Configurator is a Mac's too and gets the apps of an iPhone or iPad. buyProduct is not signed, so
-// only its User-Agent tells them apart. buy_mode.txt: mac, configurator or ipad (as iOS sends it).
+// only its User-Agent tells them apart. Configurator is the default; buy_mode.txt can say mac, or
+// ipad (as iOS sends it).
 constexpr const char* kBuyModeFile = "/var/jb/var/db/idroid-auth/buy_mode.txt";
 enum class BuyMode { kMac = 0, kConfigurator = 1, kIpad = 2 };
 static NSString* const kConfiguratorUA =
@@ -2182,14 +2211,14 @@ static NSString* const kConfiguratorUA =
 static BuyMode read_buy_mode() {
   char buf[32] = "";
   int fd = open(kBuyModeFile, O_RDONLY);
-  if (fd < 0) return BuyMode::kMac;
+  if (fd < 0) return BuyMode::kConfigurator;
   ssize_t n = read(fd, buf, sizeof(buf) - 1);
   close(fd);
   buf[n > 0 ? n : 0] = '\0';
   buf[strcspn(buf, "\r\n \t")] = '\0';
-  if (strcasecmp(buf, "configurator") == 0) return BuyMode::kConfigurator;
+  if (strcasecmp(buf, "mac") == 0) return BuyMode::kMac;
   if (strcasecmp(buf, "ipad") == 0) return BuyMode::kIpad;
-  return BuyMode::kMac;
+  return BuyMode::kConfigurator;
 }
 
 // Configurator has no buyProduct for an app the account already has: it asks for the download, at
@@ -5058,14 +5087,12 @@ void install_all_hooks() {
     added += hook_method("ACDKeychainManager", "_keychainLock_setItem:forServiceName:username:accessGroup:accessibility:syncable:requiresTouchID:options:error:", true, (IMP)hook_acd_mgr_set, (IMP*)&orig_acd_mgr_set);
   }
 
+  if (g_is_auth_proc) added += hook_circle_resets();
   if (g_is_cdpd) {
     added += hook_method("CDPDClientHandler", "handleCloudDataProtectionStateWithContext:uiProvider:completion:", false, (IMP)hook_cdpd_handle_state, (IMP*)&orig_cdpd_handle_state);
     added += hook_method("CDPDClientHandler", "repairCloudDataProtectionStateWithContext:uiProvider:completion:", false, (IMP)hook_cdpd_repair_cdp, (IMP*)&orig_cdpd_repair_cdp);
     added += hook_method("CDPDClientHandler", "repairPDPStateWithContext:uiProvider:completion:", false, (IMP)hook_cdpd_repair_pdp, (IMP*)&orig_cdpd_repair_pdp);
-    added += hook_method("CDPDClientHandler", "shouldPerformRepairForContext:forceFetch:completion:", false, (IMP)hook_cdpd_should_repair, (IMP*)&orig_cdpd_should_repair);
-    added += hook_method("CDPDClientHandler", "shouldPerformAuthenticatedRepairForContext:forceFetch:completion:", false, (IMP)hook_cdpd_should_auth_repair, (IMP*)&orig_cdpd_should_auth_repair);
     added += hook_method("CDPDClientHandler", "shouldPerformSilentEscrowRecordRepairWithContext:usingCache:completion:", false, (IMP)hook_cdpd_should_silent_escrow, (IMP*)&orig_cdpd_should_silent_escrow);
-    added += hook_method("CDPDStateMachine", "shouldAllowCDPEnrollment", false, (IMP)hook_cdpd_allow_enroll, (IMP*)&orig_cdpd_allow_enroll);
   }
 
   if (g_is_store_proc) {
@@ -5252,6 +5279,7 @@ static void auth_compat_init(void) {
       "akd", "accountsd", "appleaccountd", "cdpd", "mobileactivationd",
       "Preferences", "Setup", "PurpleBuddy", "cloudd", "apsd", "ind",
       "identityservicesd", "familycircled", "fmfd", "FindMy",
+      "com.apple.sbd",
   };
   static const char* const kStoreProcs[] = {
       "AppStore", "appstored", "amsaccountsd", "itunesstored", "amsengagementd",
@@ -5277,7 +5305,7 @@ static void auth_compat_init(void) {
   g_wants_aa_hooks = g_is_preferences || g_is_appleaccountd || g_is_accountsd ||
                      strcmp(g_proc, "ind") == 0 || strcmp(g_proc, "familycircled") == 0 ||
                      g_is_fmfd || g_is_findmy_app;
-  g_wants_icloud_align = g_wants_aa_hooks || g_is_cloudd;
+  g_wants_icloud_align = g_wants_aa_hooks || g_is_cloudd || strcmp(g_proc, "com.apple.sbd") == 0;
   g_wants_aa_token_align = g_is_preferences || g_is_appleaccountd || g_is_accountsd;
 
   if (!g_is_auth_proc && !g_is_store_proc) return;

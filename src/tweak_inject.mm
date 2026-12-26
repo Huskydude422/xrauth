@@ -62,7 +62,7 @@ static void check_proc_once(void) {
       "akd", "accountsd", "appleaccountd", "cdpd", "cloudd", "apsd",
       "ind", "identityservicesd", "familycircled", "Preferences",
       "AppStore", "appstored", "amsaccountsd", "itunesstored", "amsengagementd",
-      "storekitd", "jetpackassetd", "MobileStore", "Setup", "PurpleBuddy",
+      "storekitd", "jetpackassetd", "MobileStore", "Setup", "PurpleBuddy", "com.apple.sbd",
   };
   static const char *const kStoreProcs[] = {
       "AppStore", "appstored", "amsaccountsd", "itunesstored", "amsengagementd",
