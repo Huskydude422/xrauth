@@ -22,14 +22,14 @@ permissions:
 
 jobs:
   build:
-    # The macOS runner label is the repository variable MACOS_RUNNER (Settings ->
+    # The macOS runner label is the repository variable MAC_RUNNER (Settings ->
     # Secrets and variables -> Actions -> Variables), defaulting to macos-latest.
     # If a build fails because the runner is unavailable (macOS-arm64 capacity
     # crunches surface as "job was not acquired by Runner ... "), change
-    # MACOS_RUNNER to another label (e.g. macos-13 for an Intel host, which builds
-    # the arm64 .deb fine by cross-compilation) and re-run. See
-    # docs/building-and-deploying.md.
-    runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
+    # MAC_RUNNER to another label (e.g. macos-15-intel or macos-13 for an Intel
+    # host, which builds the arm64 .deb fine by cross-compilation) and re-run.
+    # See docs/building-and-deploying.md.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-latest' }}
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
@@ -40,7 +40,7 @@ jobs:
 
       - name: Show runner
         run: |
-          echo "macOS runner label: '${{ vars.MACOS_RUNNER || 'macos-latest' }}'"
+          echo "macOS runner label: '${{ vars.MAC_RUNNER || 'macos-latest' }}'"
           echo "  arch: $(uname -m)"
           sw_vers 2>/dev/null || true
 

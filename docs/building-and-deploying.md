@@ -68,20 +68,21 @@ Building `.deb` packages, publishing GitHub Releases, and updating the Sileo APT
 
 - **`.github/workflows/release.yml`** (single macOS build; runner chosen by a repository variable):
   1. Triggered automatically on pushing a `v*` tag (e.g. `git tag v0.4.4 && git push origin v0.4.4`) or manually via **Actions → Build & Release → Run workflow** (with an optional build-only dry-run mode).
-  2. The `build` job runs on `${{ vars.MACOS_RUNNER || 'macos-latest' }}`. It verifies the tag matches `Version:` in `DEBIAN/control`, caches compiled `deps/` + `build/deps/`, runs `./build.sh`, verifies every binary is pure `arm64` (no `arm64e` slice), and creates/updates the GitHub Release with the `.deb` asset.
+  2. The `build` job runs on `${{ vars.MAC_RUNNER || 'macos-latest' }}`. It verifies the tag matches `Version:` in `DEBIAN/control`, caches compiled `deps/` + `build/deps/`, runs `./build.sh`, verifies every binary is pure `arm64` (no `arm64e` slice), and creates/updates the GitHub Release with the `.deb` asset.
   3. Automatically invokes `.github/workflows/sileo-repo.yml` to republish the Sileo repository to GitHub Pages.
 
-  **Picking a macOS runner when the default is unavailable.** macOS-arm64 hosted runners are sometimes capacity-constrained; a build then fails with `The job was not acquired by Runner of type hosted ...`. The runner label is the repository variable **`MACOS_RUNNER`** so it can be changed without editing the workflow:
+  **Picking a macOS runner when the default is unavailable.** macOS-arm64 hosted runners are sometimes capacity-constrained; a build then fails with `The job was not acquired by Runner of type hosted ...`. The runner label is the repository variable **`MAC_RUNNER`** so it can be changed without editing the workflow:
 
   ```sh
   # Point the build at an Intel host (separate capacity pool; the arm64 .deb
   # cross-compiles fine there) and re-run:
-  gh variable set MACOS_RUNNER --repo <owner>/<repo> --body macos-13
+  gh variable set MAC_RUNNER --repo <owner>/<repo> --body macos-15-intel
   gh workflow run "Build & Release" --repo <owner>/<repo> --ref main -f publish_release=false
 
-  # Other labels to try: macos-15, macos-14 (arm64), macos-13 (Intel). Clear the
-  # override to return to the default:
-  gh variable delete MACOS_RUNNER --repo <owner>/<repo>
+  # Intel labels to try, newest to oldest: macos-26-intel, macos-15-intel,
+  # macos-13. arm64 labels: macos-latest, macos-15, macos-14. Clear the override
+  # to return to the default:
+  gh variable delete MAC_RUNNER --repo <owner>/<repo>
   ```
 
   The runner choice does not affect the produced binaries — the build cross-compiles to `arm64-apple-ios17.0` regardless of host architecture.
