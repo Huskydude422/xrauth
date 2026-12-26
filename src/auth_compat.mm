@@ -2611,8 +2611,25 @@ static void hook_ppt_dialog(id self, SEL _cmd, id req, id purchase, id queue, id
   if (orig_ppt_dialog) orig_ppt_dialog(self, _cmd, req, purchase, queue, wrappedComp);
 }
 
+// The store asks a purchase without a token for the password "for [?]": it cannot tell whose.
+// The request it became has the account.
+static void name_account_in_auth_reason(id req) {
+  SEL optSel = sel_registerName("options"), acctSel = sel_registerName("account"),
+      userSel = sel_registerName("username"), getSel = sel_registerName("reason"), setSel = sel_registerName("setReason:");
+  if (![req respondsToSelector:optSel] || ![req respondsToSelector:acctSel]) return;
+  id opts = ((id (*)(id, SEL))objc_msgSend)(req, optSel);
+  id acct = ((id (*)(id, SEL))objc_msgSend)(req, acctSel);
+  if (![opts respondsToSelector:getSel] || ![opts respondsToSelector:setSel] || ![acct respondsToSelector:userSel]) return;
+  NSString* reason = ((id (*)(id, SEL))objc_msgSend)(opts, getSel);
+  NSString* user = ((id (*)(id, SEL))objc_msgSend)(acct, userSel);
+  if (![reason isKindOfClass:[NSString class]] || ![user isKindOfClass:[NSString class]] || user.length == 0) return;
+  if (![reason containsString:@"[?]"]) return;
+  ((void (*)(id, SEL, id))objc_msgSend)(opts, setSel, [reason stringByReplacingOccurrencesOfString:@"[?]" withString:user]);
+}
+
 static void (*orig_ppt_auth)(id, SEL, id, id, id, id) = nullptr;
 static void hook_ppt_auth(id self, SEL _cmd, id req, id purchase, id queue, id completion) {
+  name_account_in_auth_reason(req);
   logf("PerformPurchaseTask handleAuth START req=%d", req != nil ? 1 : 0);
   if (completion) {
     void (^origC)(id, id) = [(void (^)(id, id))completion copy];
@@ -3683,11 +3700,69 @@ static id prepare_store_data_task(id req, id h2, __strong id* doneOut) {
   return effReq;
 }
 
+// auth.itunes.apple.com has one quota for everybody ("Rate limit has been exceeded for:
+// mzauth|global|all"), used up now and then and new every minute: HTTP 429 with the seconds left in
+// Retry-After. AMS gives up at once, and the password just typed seems to do nothing. In accountsd
+// the sign-in waits as long as the server asks, a little more so that not everybody comes back at
+// the same moment, and is sent again, twice at most.
+typedef void (^StoreDone)(id result, id error);
+constexpr int kStoreAuthRetries = 2;
+constexpr int kStoreAuthMaxWait = 65;  // seconds: a longer Retry-After is another limit, left alone
+static std::atomic<int> g_store_auth_retry_after{0};  // the last 429's, 0: none said
+
+static bool is_store_auth_request(id req) {
+  if (!g_is_accountsd || ![req isKindOfClass:[NSURLRequest class]]) return false;
+  NSURL* u = [(NSURLRequest*)req URL];
+  return [u.host.lowercaseString isEqualToString:@"auth.itunes.apple.com"] &&
+         [u.path hasPrefix:@"/auth/v1/native"];
+}
+
+// The same request with one-time passwords of now: those of the first try have expired by then.
+// The signature is the body's, which does not change.
+static id renew_store_auth_request(id req) {
+  NSMutableURLRequest* mreq = [(NSURLRequest*)req mutableCopy];
+  if (!mreq) return req;
+  NSDictionary* amd = fetch_store_amd_headers();
+  for (NSString* k in amd) [mreq setValue:amd[k] forHTTPHeaderField:k];
+  NSDictionary* md = fetch_anisette_json(false);
+  for (NSString* k in @[@"X-Apple-I-MD", @"X-Apple-I-MD-M", @"X-Apple-I-MD-RINFO", @"X-Apple-I-MD-LU",
+                        @"X-Apple-I-Client-Time"]) {
+    NSString* v = [md[k] description];
+    if (v.length > 0 && [mreq valueForHTTPHeaderField:k] != nil) [mreq setValue:v forHTTPHeaderField:k];
+  }
+  return mreq;
+}
+
+static StoreDone store_auth_done(id req, StoreDone done, void (^resend)(id, StoreDone), int left) {
+  return [^(id result, id error) {
+    id status = [error isKindOfClass:[NSError class]] ? [(NSError*)error userInfo][@"AMSStatusCode"] : nil;
+    const bool limited = [status respondsToSelector:@selector(integerValue)] && [status integerValue] == 429;
+    int wait = limited ? g_store_auth_retry_after.exchange(0) : 0;
+    if (limited && wait <= 0) wait = 60 - static_cast<int>(time(nullptr) % 60);
+    if (!limited || left <= 0 || wait > kStoreAuthMaxWait) {
+      if (done) done(result, error);
+      return;
+    }
+    const int64_t ms = wait * 1000LL + 500 + arc4random_uniform(2000);
+    logf("store sign-in: rate limited, again in %lld ms (%d left)", static_cast<long long>(ms), left);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * static_cast<int64_t>(NSEC_PER_MSEC)),
+                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      id again = renew_store_auth_request(req);
+      resend(again, store_auth_done(again, done, resend, left - 1));
+    });
+  } copy];
+}
+
 static void (*orig_sess_create)(id, SEL, id, unsigned long long, id, id, id) = nullptr;
 static void hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp,
                              id activity, id h1, id h2) {
   id done = nil;
   id effReq = prepare_store_data_task(req, h2, &done);
+  if (orig_sess_create && done && is_store_auth_request(effReq)) {
+    done = store_auth_done(effReq, (StoreDone)done, ^(id again, StoreDone d) {
+      orig_sess_create(self, _cmd, again, sp, activity, h1, d);
+    }, kStoreAuthRetries);
+  }
   if (orig_sess_create) orig_sess_create(self, _cmd, effReq, sp, activity, h1, done);
 }
 
@@ -3698,6 +3773,11 @@ static id hook_sess_data_task(id self, SEL _cmd, id req, unsigned long long sp, 
   if (!orig_sess_data_task) return nil;
   id done = nil;
   id effReq = prepare_store_data_task(req, h, &done);
+  if (done && is_store_auth_request(effReq)) {
+    done = store_auth_done(effReq, (StoreDone)done, ^(id again, StoreDone d) {
+      (void)orig_sess_data_task(self, _cmd, again, sp, activity, d);
+    }, kStoreAuthRetries);
+  }
   return orig_sess_data_task(self, _cmd, effReq, sp, activity, done);
 }
 
@@ -3729,6 +3809,7 @@ static void hook_sess_did_response(id self, SEL _cmd, id session, id task, id re
     if (hr.statusCode >= 400 && [hr.URL.host.lowercaseString isEqualToString:@"auth.itunes.apple.com"]) {
       NSString* ua = [[(NSURLSessionTask*)task currentRequest] valueForHTTPHeaderField:@"User-Agent"];
       NSString* ra = [hr valueForHTTPHeaderField:@"Retry-After"];
+      if (hr.statusCode == 429) g_store_auth_retry_after.store(ra.intValue);
       NSString* action = [hr valueForHTTPHeaderField:@"X-Apple-AMD-Action"];
       logf("StoreRefusal http=%ld path=%s sentUa=%.60s ra=%s amdAction=%s hkeys=[%s]", static_cast<long>(hr.statusCode),
            hr.URL.path.UTF8String ?: "/", ua.UTF8String ?: "none", ra.UTF8String ?: "none",
