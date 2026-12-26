@@ -87,6 +87,7 @@ bool g_is_accountsd = false;
 bool g_is_appleaccountd = false;
 bool g_is_cdpd = false;
 bool g_is_mad = false;
+bool g_is_fmfd = false;
 bool g_wants_baa_hooks = false;
 bool g_wants_aa_hooks = false;
 bool g_wants_icloud_align = false;
@@ -1420,6 +1421,34 @@ static void hook_aa_add_devid_hdr(id self, SEL _cmd) {
   if ([self isKindOfClass:[NSMutableURLRequest class]]) {
     apply_gsa_identity_to_mreq((NSMutableURLRequest*)self, nil, "aa_addDeviceID");
   }
+}
+
+// fmfd (Share My Location, iOS 17) gives its own requests X-MMe-Client-Info itself, through
+// FMCore and not AppleAccount. Its token was issued to the aligned identity: with the device's
+// own, fmfmobile.icloud.com answers 401. Aligned as the header is set, whichever way it is.
+static __thread int t_in_fmfd_align = 0;
+
+static void align_fmfd_request(NSMutableURLRequest* req) {
+  if (t_in_fmfd_align != 0) return;
+  t_in_fmfd_align++;
+  apply_gsa_identity_to_mreq(req, nil, "fmfd");
+  t_in_fmfd_align--;
+}
+
+static void (*orig_fmfd_set_hdr)(id, SEL, NSString*, NSString*) = nullptr;
+static void hook_fmfd_set_hdr(id self, SEL _cmd, NSString* value, NSString* field) {
+  if (orig_fmfd_set_hdr) orig_fmfd_set_hdr(self, _cmd, value, field);
+  if ([field isKindOfClass:[NSString class]] &&
+      ([field caseInsensitiveCompare:@"X-MMe-Client-Info"] == NSOrderedSame ||
+       [field caseInsensitiveCompare:@"X-Mme-Device-Id"] == NSOrderedSame)) {
+    align_fmfd_request((NSMutableURLRequest*)self);
+  }
+}
+
+static void (*orig_fmfd_set_all_hdrs)(id, SEL, NSDictionary*) = nullptr;
+static void hook_fmfd_set_all_hdrs(id self, SEL _cmd, NSDictionary* fields) {
+  if (orig_fmfd_set_all_hdrs) orig_fmfd_set_all_hdrs(self, _cmd, fields);
+  if (dict_get_ci(fields, @"X-MMe-Client-Info") != nil) align_fmfd_request((NSMutableURLRequest*)self);
 }
 
 // WebView / ResourceLoadDelegate / RUIHTTPRequest header alignment
@@ -4653,6 +4682,10 @@ void install_all_hooks() {
       added += hook_method("NSMutableURLRequest", "aa_addDeviceIDHeader", false, (IMP)hook_aa_add_devid_hdr, (IMP*)&orig_aa_add_devid_hdr);
       added += hook_method("AAURLSessionContext", "URLSession:task:getAppleIDHeadersForResponse:completionHandler:", false, (IMP)hook_aa_ctx_appleid_hdrs, (IMP*)&orig_aa_ctx_appleid_hdrs);
     }
+    if (g_is_fmfd) {
+      added += hook_method("NSMutableURLRequest", "setValue:forHTTPHeaderField:", false, (IMP)hook_fmfd_set_hdr, (IMP*)&orig_fmfd_set_hdr);
+      added += hook_method("NSMutableURLRequest", "setAllHTTPHeaderFields:", false, (IMP)hook_fmfd_set_all_hdrs, (IMP*)&orig_fmfd_set_all_hdrs);
+    }
     if (g_wants_aa_token_align) {
       added += hook_method("AALoginDelegatesRequest", "urlRequest", false, (IMP)hook_aa_login_delegates_url_req, (IMP*)&orig_aa_login_delegates_url_req);
       added += hook_method("AALoginAccountRequest", "urlRequest", false, (IMP)hook_aa_login_acct_url_req, (IMP*)&orig_aa_login_acct_url_req);
@@ -4854,7 +4887,7 @@ static void auth_compat_init(void) {
   static const char* const kAuthProcs[] = {
       "akd", "accountsd", "appleaccountd", "cdpd", "mobileactivationd",
       "Preferences", "Setup", "PurpleBuddy", "cloudd", "apsd", "ind",
-      "identityservicesd", "familycircled",
+      "identityservicesd", "familycircled", "fmfd",
   };
   static const char* const kStoreProcs[] = {
       "AppStore", "appstored", "amsaccountsd", "itunesstored", "amsengagementd",
@@ -4872,10 +4905,12 @@ static void auth_compat_init(void) {
   g_is_appleaccountd = (strcmp(g_proc, "appleaccountd") == 0);
   g_is_cdpd = (strcmp(g_proc, "cdpd") == 0);
   g_is_mad = (strcmp(g_proc, "mobileactivationd") == 0);
+  g_is_fmfd = (strcmp(g_proc, "fmfd") == 0);
 
   g_wants_baa_hooks = g_is_akd || g_is_preferences || g_is_appleaccountd || g_is_accountsd || g_is_appstore;
   g_wants_aa_hooks = g_is_preferences || g_is_appleaccountd || g_is_accountsd ||
-                     strcmp(g_proc, "ind") == 0 || strcmp(g_proc, "familycircled") == 0;
+                     strcmp(g_proc, "ind") == 0 || strcmp(g_proc, "familycircled") == 0 ||
+                     g_is_fmfd;
   g_wants_icloud_align = g_wants_aa_hooks;
   g_wants_aa_token_align = g_is_preferences || g_is_appleaccountd || g_is_accountsd;
 

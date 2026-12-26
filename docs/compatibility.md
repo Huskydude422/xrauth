@@ -17,6 +17,7 @@ This document explains the technical mechanisms `dev.idroid.ext.appleauth` uses 
     - Overrides `FindMyDeviceAccountNotificationPlugin`'s `ACErrorDeniedByPlugin (17)` veto on `AppleAccount` deletion in `accountsd` (`ACDAccountNotifier.canRemoveAccount:inStore:error:`).
     - Skips `BRAccountNotificationPlugin` in `accountsd` (iDroid PR #4767 resolved `bird`'s `currentPersona` mismatch, but `bird` still aborts in `fileproviderd`/`libfssync` on `cannotSetACL`).
   - **Sign-In latency & background storms**: Eliminates the 180-second APNs registration stall during Settings Sign-In (`IDSSignInController` `waitUntilRegistered = NO`, `signInTimeout <= 5s`) and guards against background `ShouldForce` renewal bursts in `accountsd` (`fmflocatord` is disabled upstream by iDroid PR #4768).
+  - **Family Sharing & Share My Location**: `familycircled` and `fmfd` are in `AuthCompat.plist`, so that their requests carry the identity the account's tokens were issued to (otherwise `HTTP 401`, "Family information is not available" and "Share My Location Unavailable"). `fmfd` sets `X-MMe-Client-Info` itself through `FMCore`, so it is aligned on `NSMutableURLRequest`, in that process only.
   - **MobileActivation**: Reports local activation state in `mobileactivationd` (`DeviceType`, `MobileActivationDaemon`).
 
 ## 2. On-Device Absinthe / NAC (`idroid-nacd`)

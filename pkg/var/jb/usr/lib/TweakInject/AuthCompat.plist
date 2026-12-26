@@ -29,6 +29,8 @@
 			<string>cloudd</string>
 			<string>apsd</string>
 			<string>ind</string>
+			<string>familycircled</string>
+			<string>fmfd</string>
 			<string>identityservicesd</string>
 			<string>mobileactivationd</string>
 			<string>appstored</string>
