@@ -42,6 +42,14 @@ if [ -n "${ANDROID_SERIAL:-}" ]; then
   ADB="adb -s $ANDROID_SERIAL"
 fi
 
+# The iPad (6th generation) has its root in files/pad6/, the iPhone 14 in files/ itself.
+MODEL="$($ADB shell run-as dev.idroid.panel cat files/device 2>/dev/null | tr -d '\r\n')" || MODEL=""
+case "$MODEL" in
+  iPad7,5) ROOT="files/pad6/root" ;;
+  "") ROOT="files/root" ;;
+  *) echo "error: no support for the selected device '$MODEL'" >&2; exit 1 ;;
+esac
+
 echo "==> Pushing $(basename "$DEB")..."
 $ADB push "$DEB" /data/local/tmp/appleauth.deb
 
@@ -64,14 +72,14 @@ $ADB shell "run-as dev.idroid.panel sh -c '
 echo "==> Installing package via guest dpkg..."
 $ADB shell "run-as dev.idroid.panel sh -c '
   set -e
-  mkdir -p files/dev/dpkg files/root/var/jb/tmp
-  cp /data/local/tmp/appleauth.deb files/root/var/jb/tmp/appleauth.deb
+  mkdir -p files/dev/dpkg $ROOT/var/jb/tmp
+  cp /data/local/tmp/appleauth.deb $ROOT/var/jb/tmp/appleauth.deb
   LIB=\$(dirname \$(pm path dev.idroid.panel | sed s/package://))/lib/arm64
-  \"\$LIB/libikernel.so\" --root files/root --scratch files/dev/dpkg --panel-port 0 --sileo \
+  \"\$LIB/libikernel.so\" --root $ROOT --scratch files/dev/dpkg --panel-port 0 --sileo \
     /var/jb/usr/bin/dpkg -i /var/jb/tmp/appleauth.deb
-  \"\$LIB/libikernel.so\" --root files/root --scratch files/dev/dpkg --panel-port 0 --sileo \
+  \"\$LIB/libikernel.so\" --root $ROOT --scratch files/dev/dpkg --panel-port 0 --sileo \
     /var/jb/usr/bin/dpkg -s dev.idroid.ext.appleauth | grep -E \"^(Package|Status|Version):\"
-  rm -f files/root/var/jb/tmp/appleauth.deb
+  rm -f $ROOT/var/jb/tmp/appleauth.deb
 '"
 $ADB shell rm -f /data/local/tmp/appleauth.deb
 
