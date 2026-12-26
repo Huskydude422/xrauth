@@ -2104,6 +2104,28 @@ static NSString* join_key_names(NSDictionary* d) {
 static NSString* const kMacStoreUA =
     @"MacAppStore/3.0 TestFlight/4.4.0 (Macintosh; OS X 13.1; 22C65) AppleWebKit/8614.3.7.1.5 AMS/1 (dt:1)";
 
+// What a purchase says it is for. The store session is a Mac's (SAP-200, dt:1), and as the Mac App
+// Store it refuses every app its developer keeps from Macs ("App Not Compatible"). Apple
+// Configurator is a Mac's too and gets the apps of an iPhone or iPad. buyProduct is not signed, so
+// only its User-Agent tells them apart. buy_mode.txt: mac, configurator or ipad (as iOS sends it).
+constexpr const char* kBuyModeFile = "/var/jb/var/db/idroid-auth/buy_mode.txt";
+enum class BuyMode { kMac = 0, kConfigurator = 1, kIpad = 2 };
+static NSString* const kConfiguratorUA =
+    @"Configurator/2.17 (Macintosh; OS X 15.2; 24C101) AppleWebKit/0620.1.16.11.6";
+
+static BuyMode read_buy_mode() {
+  char buf[32] = "";
+  int fd = open(kBuyModeFile, O_RDONLY);
+  if (fd < 0) return BuyMode::kMac;
+  ssize_t n = read(fd, buf, sizeof(buf) - 1);
+  close(fd);
+  buf[n > 0 ? n : 0] = '\0';
+  buf[strcspn(buf, "\r\n \t")] = '\0';
+  if (strcasecmp(buf, "configurator") == 0) return BuyMode::kConfigurator;
+  if (strcasecmp(buf, "ipad") == 0) return BuyMode::kIpad;
+  return BuyMode::kMac;
+}
+
 static id rewrite_store_request(id req) {
   if (!g_is_store_proc || !req || ![req isKindOfClass:[NSURLRequest class]]) return req;
   NSURLRequest* urlReq = (NSURLRequest*)req;
@@ -2125,10 +2147,13 @@ static id rewrite_store_request(id req) {
        [path isEqualToString:@"/WebObjects/MZFinance.woa/wa/buyProduct"])) {
     NSMutableURLRequest* mreq = [urlReq mutableCopy];
     if (!mreq) return req;
-    [mreq setValue:kMacStoreUA forHTTPHeaderField:@"User-Agent"];
+    const BuyMode mode = read_buy_mode();
+    if (mode == BuyMode::kMac) [mreq setValue:kMacStoreUA forHTTPHeaderField:@"User-Agent"];
+    if (mode == BuyMode::kConfigurator) [mreq setValue:kConfiguratorUA forHTTPHeaderField:@"User-Agent"];
     [mreq setValue:nil forHTTPHeaderField:@"X-Apple-TA-Device"];
     [mreq setValue:nil forHTTPHeaderField:@"X-Apple-TA-OS-Version"];
-    logf("rewrite POST %s User-Agent -> MacAppStore (dt:1)", path.UTF8String ?: "/");
+    logf("rewrite POST %s User-Agent -> %s", path.UTF8String ?: "/",
+         mode == BuyMode::kMac ? "MacAppStore (dt:1)" : mode == BuyMode::kConfigurator ? "Configurator" : "iPad's own");
     return mreq;
   }
 
@@ -3159,7 +3184,7 @@ static bool dd_fetch_plaintext_ipa(uint64_t itemId, uint64_t evid, uint64_t dsid
   dd_set_hdr_ci(cloneHdrs, @"Content-Type", @"application/x-apple-plist");
   apply_ani(cloneHdrs);
 
-  static NSString* const kConfigUA = @"MacAppStore/3.0 TestFlight/4.4.0 (Macintosh; OS X 13.1; 22C65) AppleWebKit/8614.3.7.1.5 AMS/1 (dt:1)";
+  NSString* const kConfigUA = read_buy_mode() == BuyMode::kMac ? kMacStoreUA : kConfiguratorUA;
   NSMutableDictionary<NSString*, NSString*>* cfgHdrs = [cloneHdrs mutableCopy];
   dd_set_hdr_ci(cfgHdrs, @"User-Agent", kConfigUA);
   dd_set_hdr_ci(cfgHdrs, @"X-Guid", effGuid);
@@ -3335,9 +3360,8 @@ static NSData* dd_load_sinf(uint64_t itemId, NSString* bid) {
   return nil;
 }
 
-static void (*orig_app_dl_main)(id, SEL, id) = nullptr;
 static __thread int t_in_app_dl = 0;
-static void hook_app_dl_main(id self, SEL _cmd, id handler) {
+static void prepare_app_download(id self) {
   if (g_is_appstored && t_in_app_dl == 0 && self != nil) {
     t_in_app_dl++;
     @autoreleasepool {
@@ -3438,7 +3462,19 @@ static void hook_app_dl_main(id self, SEL _cmd, id handler) {
     }
     t_in_app_dl--;
   }
+}
+
+static void (*orig_app_dl_main)(id, SEL, id) = nullptr;
+static void hook_app_dl_main(id self, SEL _cmd, id handler) {
+  prepare_app_download(self);
   if (orig_app_dl_main) orig_app_dl_main(self, _cmd, handler);
+}
+
+// iOS 17's task has a plain main, with the same _package and _install.
+static void (*orig_app_dl_main17)(id, SEL) = nullptr;
+static void hook_app_dl_main17(id self, SEL _cmd) {
+  prepare_app_download(self);
+  if (orig_app_dl_main17) orig_app_dl_main17(self, _cmd);
 }
 
 static void (*orig_app_inst_main)(id, SEL) = nullptr;
@@ -4931,6 +4967,9 @@ void install_all_hooks() {
         added += hook_method("FailPurchaseTask", "main", false, (IMP)hook_fail_purchase_main, (IMP*)&orig_fail_purchase_main);
         added += hook_method("PurchaseImportTask", "main", false, (IMP)hook_import_purchase_main, (IMP*)&orig_import_purchase_main);
         added += hook_method("AppInstallDownloadTask", "mainWithCompletionHandler:", false, (IMP)hook_app_dl_main, (IMP*)&orig_app_dl_main);
+        if (!orig_app_dl_main && !orig_app_dl_main17) {
+          added += hook_method("AppInstallDownloadTask", "main", false, (IMP)hook_app_dl_main17, (IMP*)&orig_app_dl_main17);
+        }
         added += hook_method("AppInstallInstallTask", "main", false, (IMP)hook_app_inst_main, (IMP*)&orig_app_inst_main);
       }
       added += hook_method("ISAMSBagShim", "arrayForKey:", false, (IMP)hook_shim_arrayForKey, (IMP*)&orig_shim_arrayForKey);
