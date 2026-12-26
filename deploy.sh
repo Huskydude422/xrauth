@@ -62,7 +62,7 @@ $ADB shell "run-as dev.idroid.panel sh -c '
     comm=\$(cat /proc/\$p/comm 2>/dev/null || true)
     case \"\$comm\" in
       sh|run-as|ps|cat|grep) continue ;;
-      *libikernel*|*ikernel*|launchd|idroid-anisette*|idroid-nacd*)
+      *libikernel*|*ikernel*|launchd|idroid-anisette*|idroid-nacd*|idroid-fairplay*)
         kill -9 \$p 2>/dev/null || true
         ;;
     esac
@@ -76,7 +76,7 @@ $ADB shell "run-as dev.idroid.panel sh -c '
   cp /data/local/tmp/appleauth.deb $ROOT/var/jb/tmp/appleauth.deb
   LIB=\$(dirname \$(pm path dev.idroid.panel | sed s/package://))/lib/arm64
   \"\$LIB/libikernel.so\" --root $ROOT --scratch files/dev/dpkg --panel-port 0 --sileo \
-    /var/jb/usr/bin/dpkg -i /var/jb/tmp/appleauth.deb
+    /var/jb/usr/bin/dpkg --no-triggers -i /var/jb/tmp/appleauth.deb
   \"\$LIB/libikernel.so\" --root $ROOT --scratch files/dev/dpkg --panel-port 0 --sileo \
     /var/jb/usr/bin/dpkg -s dev.idroid.ext.appleauth | grep -E \"^(Package|Status|Version):\"
   rm -f $ROOT/var/jb/tmp/appleauth.deb

@@ -110,6 +110,8 @@ jobs:
             fi
           }
           check_arch "$STAGE/usr/libexec/idroid-nacd" "arm64"
+          check_arch "$STAGE/usr/libexec/idroid-fairplayd" "arm64"
+          check_arch "$STAGE/Applications/AppleAuthImporter.app/AppleAuthImporter" "arm64"
           check_arch "$STAGE/usr/libexec/idroid-anisetted" "arm64"
           check_arch "$STAGE/usr/lib/TweakInject.dylib" "arm64"
           check_arch "$STAGE/usr/lib/TweakInject/AuthCompat.dylib" "arm64"
