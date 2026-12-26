@@ -66,11 +66,25 @@ Alternatively, copy the `.deb` into the device and install it through Sileo or `
 
 Building `.deb` packages, publishing GitHub Releases, and updating the Sileo APT repository (`https://iauth.cc/`) are fully automated via two workflows:
 
-- **`.github/workflows/release.yml`** (macOS runner fallback):
+- **`.github/workflows/release.yml`** (single macOS build; runner chosen by a repository variable):
   1. Triggered automatically on pushing a `v*` tag (e.g. `git tag v0.4.4 && git push origin v0.4.4`) or manually via **Actions → Build & Release → Run workflow** (with an optional build-only dry-run mode).
-  2. A cheap `meta` job (`ubuntu-latest`) verifies the tag matches `Version:` in `DEBIAN/control` and computes the release metadata.
-  3. The actual compile lives in the reusable **`.github/workflows/build-macos.yml`**, which `release.yml` calls once per candidate runner label, in order `macos-latest` → `macos-13` → `macos-15` → `macos-14`. Each candidate runs only if the previous one did not succeed, so the build lands on the first **available** macOS runner and the rest are skipped. A label that cannot be provisioned either fails fast (retired label) or, under capacity constraints, is auto-cancelled after a queue timeout — GitHub reports that as job conclusion `cancelled` while the run stays `failure`, so each fallback fires on **both** `failure` and `cancelled`. The gate is `always()` rather than `!cancelled()`: a runner-not-acquired auto-cancel also makes the `cancelled()` function return true, so `!cancelled()` would wrongly suppress the fallback (confirmed by a dry run). The trade-off is that a *user-initiated* run cancel does not cleanly stop the chain — the next candidate still starts, so cancel again if needed. `macos-13` is tried second on purpose: it is an Intel host in a separate capacity pool, and the arm64 `.deb` cross-compiles identically there, so it sidesteps macOS-arm64 capacity crunches. To change the order or add a label, edit the `build-macos-*` chain and the `publish-sileo` gate in `release.yml`. The reusable workflow caches compiled `deps/` + `build/deps/`, runs `./build.sh`, verifies every binary is pure `arm64` (no `arm64e` slice), and creates/updates the GitHub Release with the `.deb` asset.
-  4. Automatically invokes `.github/workflows/sileo-repo.yml` to republish the Sileo repository to GitHub Pages once any build candidate succeeds.
+  2. The `build` job runs on `${{ vars.MACOS_RUNNER || 'macos-latest' }}`. It verifies the tag matches `Version:` in `DEBIAN/control`, caches compiled `deps/` + `build/deps/`, runs `./build.sh`, verifies every binary is pure `arm64` (no `arm64e` slice), and creates/updates the GitHub Release with the `.deb` asset.
+  3. Automatically invokes `.github/workflows/sileo-repo.yml` to republish the Sileo repository to GitHub Pages.
+
+  **Picking a macOS runner when the default is unavailable.** macOS-arm64 hosted runners are sometimes capacity-constrained; a build then fails with `The job was not acquired by Runner of type hosted ...`. The runner label is the repository variable **`MACOS_RUNNER`** so it can be changed without editing the workflow:
+
+  ```sh
+  # Point the build at an Intel host (separate capacity pool; the arm64 .deb
+  # cross-compiles fine there) and re-run:
+  gh variable set MACOS_RUNNER --repo <owner>/<repo> --body macos-13
+  gh workflow run "Build & Release" --repo <owner>/<repo> --ref main -f publish_release=false
+
+  # Other labels to try: macos-15, macos-14 (arm64), macos-13 (Intel). Clear the
+  # override to return to the default:
+  gh variable delete MACOS_RUNNER --repo <owner>/<repo>
+  ```
+
+  The runner choice does not affect the produced binaries — the build cross-compiles to `arm64-apple-ios17.0` regardless of host architecture.
 - **`.github/workflows/sileo-repo.yml`** (`ubuntu-latest`):
   - Downloads all `.deb` release assets, runs `scripts/build_sileo_repo.py` to generate `Packages`, `Packages.{gz,bz2,xz}`, `Release`, `index.html`, and Sileo Native Depictions (`repo/depiction/*.json`), and deploys to `https://iauth.cc/`.
 
