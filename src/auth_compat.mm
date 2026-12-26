@@ -90,6 +90,7 @@ bool g_is_mad = false;
 bool g_is_fmfd = false;
 bool g_is_findmy_app = false;
 bool g_is_cloudd = false;
+bool g_is_sbd = false;
 bool g_wants_baa_hooks = false;
 bool g_wants_aa_hooks = false;
 bool g_wants_icloud_align = false;
@@ -1474,6 +1475,58 @@ static void hook_ckd_did_response(id self, SEL _cmd, id session, id task, id res
     }
   }
   if (orig_ckd_did_response) orig_ckd_did_response(self, _cmd, session, task, response, completion);
+}
+
+// Why CloudKit, the escrow proxy or the join of the circle fail: the domain and code of every
+// NSError made in cloudd, com.apple.sbd and cdpd, each once and then at every 50th. Never the
+// userInfo, which can hold names and records.
+static void* (*orig_err_init)(void*, SEL, void*, long, void*) = nullptr;
+static void* hook_err_init(void* self, SEL _cmd, void* domain, long code, void* info) {
+  static __thread int t_in = 0;
+  if (domain && t_in == 0) {
+    t_in++;
+    char dom[96] = "";
+    if (CFGetTypeID(domain) == CFStringGetTypeID())
+      CFStringGetCString(static_cast<CFStringRef>(domain), dom, sizeof(dom), kCFStringEncodingUTF8);
+    struct Seen { char dom[96]; long code; uint32_t n; };
+    static Seen seen[64];
+    static int used = 0;
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    uint32_t n = 0;
+    pthread_mutex_lock(&mu);
+    int i = 0;
+    while (i < used && (seen[i].code != code || strcmp(seen[i].dom, dom) != 0)) i++;
+    if (i == used && used < 64) {
+      strlcpy(seen[i].dom, dom, sizeof(seen[i].dom));
+      seen[i].code = code;
+      used++;
+    }
+    if (i < used) n = ++seen[i].n;
+    pthread_mutex_unlock(&mu);
+    if (n == 1 || (n != 0 && n % 50 == 0)) logf("NSError %s:%ld #%u", dom[0] ? dom : "?", code, n);
+    t_in--;
+  }
+  return orig_err_init(self, _cmd, domain, code, info);
+}
+
+static NSString* join_key_names(NSDictionary* d);
+
+// The escrow proxy's answers to com.apple.sbd: HTTP status, path, its own status code and the names
+// of what it sent. Not its contents: they are key material.
+static id (*orig_sbd_data_done)(id, SEL, id, void (^)(NSData*, NSURLResponse*, NSError*)) = nullptr;
+static id hook_sbd_data_done(id self, SEL _cmd, id req, void (^done)(NSData*, NSURLResponse*, NSError*)) {
+  if (!done) return orig_sbd_data_done(self, _cmd, req, done);
+  void (^cb)(NSData*, NSURLResponse*, NSError*) = [done copy];
+  return orig_sbd_data_done(self, _cmd, req, ^(NSData* data, NSURLResponse* resp, NSError* err) {
+    id pl = data.length ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil] : nil;
+    NSDictionary* d = [pl isKindOfClass:[NSDictionary class]] ? pl : nil;
+    id st = d[@"status"];
+    long http = [resp isKindOfClass:[NSHTTPURLResponse class]] ? static_cast<long>([(NSHTTPURLResponse*)resp statusCode]) : 0;
+    logf("escrow proxy http=%ld path=%s status=%s keys=[%s] err=%s:%ld", http, resp.URL.path.UTF8String ?: "?",
+         ([st isKindOfClass:[NSString class]] || [st isKindOfClass:[NSNumber class]]) ? [st description].UTF8String : "none",
+         join_key_names(d).UTF8String ?: "none", err.domain.UTF8String ?: "none", static_cast<long>(err.code));
+    cb(data, resp, err);
+  });
 }
 
 // The Find My app asks for people (fmfmobile) and devices (fmipmobile) itself, through FMNetworking
@@ -5088,6 +5141,12 @@ void install_all_hooks() {
   }
 
   if (g_is_auth_proc) added += hook_circle_resets();
+  if (g_is_cloudd || g_is_cdpd || g_is_sbd) {
+    added += hook_method("NSError", "initWithDomain:code:userInfo:", false, (IMP)hook_err_init, (IMP*)&orig_err_init);
+  }
+  if (g_is_sbd) {
+    added += hook_method(object_getClassName([NSURLSession sharedSession]), "dataTaskWithRequest:completionHandler:", false, (IMP)hook_sbd_data_done, (IMP*)&orig_sbd_data_done);
+  }
   if (g_is_cdpd) {
     added += hook_method("CDPDClientHandler", "handleCloudDataProtectionStateWithContext:uiProvider:completion:", false, (IMP)hook_cdpd_handle_state, (IMP*)&orig_cdpd_handle_state);
     added += hook_method("CDPDClientHandler", "repairCloudDataProtectionStateWithContext:uiProvider:completion:", false, (IMP)hook_cdpd_repair_cdp, (IMP*)&orig_cdpd_repair_cdp);
@@ -5300,12 +5359,13 @@ static void auth_compat_init(void) {
   g_is_fmfd = (strcmp(g_proc, "fmfd") == 0);
   g_is_findmy_app = (strcmp(g_proc, "FindMy") == 0);
   g_is_cloudd = (strcmp(g_proc, "cloudd") == 0);
+  g_is_sbd = (strcmp(g_proc, "com.apple.sbd") == 0);
 
   g_wants_baa_hooks = g_is_akd || g_is_preferences || g_is_appleaccountd || g_is_accountsd || g_is_appstore;
   g_wants_aa_hooks = g_is_preferences || g_is_appleaccountd || g_is_accountsd ||
                      strcmp(g_proc, "ind") == 0 || strcmp(g_proc, "familycircled") == 0 ||
                      g_is_fmfd || g_is_findmy_app;
-  g_wants_icloud_align = g_wants_aa_hooks || g_is_cloudd || strcmp(g_proc, "com.apple.sbd") == 0;
+  g_wants_icloud_align = g_wants_aa_hooks || g_is_cloudd || g_is_sbd;
   g_wants_aa_token_align = g_is_preferences || g_is_appleaccountd || g_is_accountsd;
 
   if (!g_is_auth_proc && !g_is_store_proc) return;
