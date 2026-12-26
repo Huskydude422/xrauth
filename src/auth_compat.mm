@@ -3704,9 +3704,10 @@ static id prepare_store_data_task(id req, id h2, __strong id* doneOut) {
 // mzauth|global|all"), used up now and then and new every minute: HTTP 429 with the seconds left in
 // Retry-After. AMS gives up at once, and the password just typed seems to do nothing. In accountsd
 // the sign-in waits as long as the server asks, a little more so that not everybody comes back at
-// the same moment, and is sent again, twice at most.
+// the same moment, and is sent again. So it is after the front end's "503 Service Temporarily
+// Unavailable", which says no time: a few seconds, and more each time. Three times at most.
 typedef void (^StoreDone)(id result, id error);
-constexpr int kStoreAuthRetries = 2;
+constexpr int kStoreAuthRetries = 3;
 constexpr int kStoreAuthMaxWait = 65;  // seconds: a longer Retry-After is another limit, left alone
 static std::atomic<int> g_store_auth_retry_after{0};  // the last 429's, 0: none said
 
@@ -3736,15 +3737,17 @@ static id renew_store_auth_request(id req) {
 static StoreDone store_auth_done(id req, StoreDone done, void (^resend)(id, StoreDone), int left) {
   return [^(id result, id error) {
     id status = [error isKindOfClass:[NSError class]] ? [(NSError*)error userInfo][@"AMSStatusCode"] : nil;
-    const bool limited = [status respondsToSelector:@selector(integerValue)] && [status integerValue] == 429;
-    int wait = limited ? g_store_auth_retry_after.exchange(0) : 0;
+    const long code = [status respondsToSelector:@selector(integerValue)] ? static_cast<long>([status integerValue]) : 0;
+    const bool limited = code == 429, busy = code == 502 || code == 503 || code == 504;
+    int wait = limited || busy ? g_store_auth_retry_after.exchange(0) : 0;
     if (limited && wait <= 0) wait = 60 - static_cast<int>(time(nullptr) % 60);
-    if (!limited || left <= 0 || wait > kStoreAuthMaxWait) {
+    if (busy && wait <= 0) wait = 3 << (2 * (kStoreAuthRetries - left));  // 3, 12, 48
+    if ((!limited && !busy) || left <= 0 || wait > kStoreAuthMaxWait) {
       if (done) done(result, error);
       return;
     }
     const int64_t ms = wait * 1000LL + 500 + arc4random_uniform(2000);
-    logf("store sign-in: rate limited, again in %lld ms (%d left)", static_cast<long long>(ms), left);
+    logf("store sign-in: HTTP %ld, again in %lld ms (%d left)", code, static_cast<long long>(ms), left);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * static_cast<int64_t>(NSEC_PER_MSEC)),
                    dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       id again = renew_store_auth_request(req);
@@ -3809,7 +3812,7 @@ static void hook_sess_did_response(id self, SEL _cmd, id session, id task, id re
     if (hr.statusCode >= 400 && [hr.URL.host.lowercaseString isEqualToString:@"auth.itunes.apple.com"]) {
       NSString* ua = [[(NSURLSessionTask*)task currentRequest] valueForHTTPHeaderField:@"User-Agent"];
       NSString* ra = [hr valueForHTTPHeaderField:@"Retry-After"];
-      if (hr.statusCode == 429) g_store_auth_retry_after.store(ra.intValue);
+      if (hr.statusCode == 429 || hr.statusCode >= 502) g_store_auth_retry_after.store(ra.intValue);
       NSString* action = [hr valueForHTTPHeaderField:@"X-Apple-AMD-Action"];
       logf("StoreRefusal http=%ld path=%s sentUa=%.60s ra=%s amdAction=%s hkeys=[%s]", static_cast<long>(hr.statusCode),
            hr.URL.path.UTF8String ?: "/", ua.UTF8String ?: "none", ra.UTF8String ?: "none",
@@ -3963,35 +3966,56 @@ static id hook_acd_moc(id self, SEL _cmd) {
   return ctx;
 }
 
+// The account's storefront, or where there is none the last one this process saw: an account that a
+// sign-in is updating has none for a moment, and the App Store starts over when the country changes.
+// g_storefront, the fallback for nobody signed in, only before any was seen.
+static id storefront_or_last(id was, const char* who) {
+  static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+  static NSString* last = nil;
+  const bool real = [was isKindOfClass:[NSString class]] && [(NSString*)was length] > 0;
+  pthread_mutex_lock(&mu);
+  NSString* before = last;
+  // The fallback comes back through the bag's getters, which ask the account's: not one seen.
+  if (real && !(before && [(NSString*)was isEqualToString:g_storefront])) last = [(NSString*)was copy];
+  pthread_mutex_unlock(&mu);
+  static std::atomic<uint32_t> s_logged{0};
+  const bool changed = real && ![before isEqualToString:(NSString*)was];
+  if ((changed || (!real && before)) && s_logged.fetch_add(1, std::memory_order_relaxed) < 40) {
+    logf("storefront %s: %s, was %s", who, real ? [(NSString*)was UTF8String] : "none (last one kept)",
+         before.UTF8String ?: "none");
+  }
+  return real ? was : (before ?: g_storefront);
+}
+
 // Storefront fallback getters (only when orig returns nil!)
 static id (*orig_ams_storefront)(id, SEL) = nullptr;
 static id hook_ams_storefront(id self, SEL _cmd) {
   id was = orig_ams_storefront ? orig_ams_storefront(self, _cmd) : nil;
-  return was ?: g_storefront;
+  return storefront_or_last(was, "ams");
 }
 
 static id (*orig_ams_storefront_media)(id, SEL, id) = nullptr;
 static id hook_ams_storefront_media(id self, SEL _cmd, id mediaType) {
   id was = orig_ams_storefront_media ? orig_ams_storefront_media(self, _cmd, mediaType) : nil;
-  return was ?: g_storefront;
+  return storefront_or_last(was, "ams media");
 }
 
 static id (*orig_cached_storefront)(id, SEL) = nullptr;
 static id hook_cached_storefront(id self, SEL _cmd) {
   id was = orig_cached_storefront ? orig_cached_storefront(self, _cmd) : nil;
-  return was ?: g_storefront;
+  return storefront_or_last(was, "bag cache");
 }
 
 static id (*orig_bag_storefront_fixed)(id, SEL, id) = nullptr;
 static id hook_bag_storefront_fixed(id self, SEL _cmd, id mediaType) {
   id was = orig_bag_storefront_fixed ? orig_bag_storefront_fixed(self, _cmd, mediaType) : nil;
-  return was ?: g_storefront;
+  return storefront_or_last(was, "bag fixed");
 }
 
 static id (*orig_bag_storefront_active)(id, SEL, id) = nullptr;
 static id hook_bag_storefront_active(id self, SEL _cmd, id mediaType) {
   id was = orig_bag_storefront_active ? orig_bag_storefront_active(self, _cmd, mediaType) : nil;
-  return was ?: g_storefront;
+  return storefront_or_last(was, "bag active");
 }
 
 // Local iTunes account & cookie deadlock guards
