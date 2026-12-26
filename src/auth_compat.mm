@@ -88,6 +88,7 @@ bool g_is_appleaccountd = false;
 bool g_is_cdpd = false;
 bool g_is_mad = false;
 bool g_is_fmfd = false;
+bool g_is_findmy_app = false;
 bool g_wants_baa_hooks = false;
 bool g_wants_aa_hooks = false;
 bool g_wants_icloud_align = false;
@@ -1146,7 +1147,9 @@ static void hook_acd_renew(id self, SEL _cmd, id account, id options, id comp) {
     // On-demand Find My daemons (findmydeviced / findmylocated / searchpartyd; fmflocatord is
     // disabled upstream by fwprep #4768) lack APNs / Find My hardware support on iDroid and can
     // spam renewCredentialsForAccount: with ShouldForce=YES.
-    bool is_findmy_daemon = (strstr(cstr, "findmy") != nullptr ||
+    // The Find My app itself (com.apple.findmy) is somebody looking: it only gets the limit below.
+    bool is_findmy_daemon = strcmp(cstr, "com.apple.findmy") != 0 &&
+                            (strstr(cstr, "findmy") != nullptr ||
                              strstr(cstr, "searchpartyd") != nullptr);
     bool is_interactive = (strstr(cstr, "Preferences") != nullptr ||
                            strstr(cstr, "Setup") != nullptr ||
@@ -1437,6 +1440,35 @@ static void hook_fm_cmd_set_request(id self, SEL _cmd, id request) {
     }
   }
   if (orig_fm_cmd_set_request) orig_fm_cmd_set_request(self, _cmd, request);
+}
+
+// The Find My app asks for people (fmfmobile) and devices (fmipmobile) itself, through FMNetworking
+// on NSURLSession, and is answered 401 for the same reason as fmfd.
+static NSURLRequest* findmy_aligned_request(NSURLRequest* request) {
+  if (![request isKindOfClass:[NSURLRequest class]]) return request;
+  NSString* host = request.URL.host.lowercaseString;
+  if (![host hasSuffix:@"fmfmobile.icloud.com"] && ![host hasSuffix:@"fmipmobile.icloud.com"]) return request;
+  NSMutableURLRequest* mreq = [request mutableCopy];
+  if (!mreq) return request;
+  apply_gsa_identity_to_mreq(mreq, nil, "FindMy");
+  return mreq;
+}
+
+static id (*orig_fma_data)(id, SEL, id) = nullptr;
+static id hook_fma_data(id self, SEL _cmd, id req) {
+  return orig_fma_data(self, _cmd, findmy_aligned_request(req));
+}
+static id (*orig_fma_data_done)(id, SEL, id, id) = nullptr;
+static id hook_fma_data_done(id self, SEL _cmd, id req, id done) {
+  return orig_fma_data_done(self, _cmd, findmy_aligned_request(req), done);
+}
+static id (*orig_fma_upload)(id, SEL, id, id) = nullptr;
+static id hook_fma_upload(id self, SEL _cmd, id req, id body) {
+  return orig_fma_upload(self, _cmd, findmy_aligned_request(req), body);
+}
+static id (*orig_fma_upload_done)(id, SEL, id, id, id) = nullptr;
+static id hook_fma_upload_done(id self, SEL _cmd, id req, id body, id done) {
+  return orig_fma_upload_done(self, _cmd, findmy_aligned_request(req), body, done);
 }
 
 // WebView / ResourceLoadDelegate / RUIHTTPRequest header alignment
@@ -4969,6 +5001,12 @@ void install_all_hooks() {
     if (g_is_fmfd) {
       added += hook_method("FMCommandBase", "setRequest:", false, (IMP)hook_fm_cmd_set_request, (IMP*)&orig_fm_cmd_set_request);
     }
+    if (g_is_findmy_app) {
+      added += hook_method("NSURLSession", "dataTaskWithRequest:", false, (IMP)hook_fma_data, (IMP*)&orig_fma_data);
+      added += hook_method("NSURLSession", "dataTaskWithRequest:completionHandler:", false, (IMP)hook_fma_data_done, (IMP*)&orig_fma_data_done);
+      added += hook_method("NSURLSession", "uploadTaskWithRequest:fromData:", false, (IMP)hook_fma_upload, (IMP*)&orig_fma_upload);
+      added += hook_method("NSURLSession", "uploadTaskWithRequest:fromData:completionHandler:", false, (IMP)hook_fma_upload_done, (IMP*)&orig_fma_upload_done);
+    }
     if (g_wants_aa_token_align) {
       added += hook_method("AALoginDelegatesRequest", "urlRequest", false, (IMP)hook_aa_login_delegates_url_req, (IMP*)&orig_aa_login_delegates_url_req);
       added += hook_method("AALoginAccountRequest", "urlRequest", false, (IMP)hook_aa_login_acct_url_req, (IMP*)&orig_aa_login_acct_url_req);
@@ -5175,7 +5213,7 @@ static void auth_compat_init(void) {
   static const char* const kAuthProcs[] = {
       "akd", "accountsd", "appleaccountd", "cdpd", "mobileactivationd",
       "Preferences", "Setup", "PurpleBuddy", "cloudd", "apsd", "ind",
-      "identityservicesd", "familycircled", "fmfd",
+      "identityservicesd", "familycircled", "fmfd", "FindMy",
   };
   static const char* const kStoreProcs[] = {
       "AppStore", "appstored", "amsaccountsd", "itunesstored", "amsengagementd",
@@ -5194,11 +5232,12 @@ static void auth_compat_init(void) {
   g_is_cdpd = (strcmp(g_proc, "cdpd") == 0);
   g_is_mad = (strcmp(g_proc, "mobileactivationd") == 0);
   g_is_fmfd = (strcmp(g_proc, "fmfd") == 0);
+  g_is_findmy_app = (strcmp(g_proc, "FindMy") == 0);
 
   g_wants_baa_hooks = g_is_akd || g_is_preferences || g_is_appleaccountd || g_is_accountsd || g_is_appstore;
   g_wants_aa_hooks = g_is_preferences || g_is_appleaccountd || g_is_accountsd ||
                      strcmp(g_proc, "ind") == 0 || strcmp(g_proc, "familycircled") == 0 ||
-                     g_is_fmfd;
+                     g_is_fmfd || g_is_findmy_app;
   g_wants_icloud_align = g_wants_aa_hooks;
   g_wants_aa_token_align = g_is_preferences || g_is_appleaccountd || g_is_accountsd;
 

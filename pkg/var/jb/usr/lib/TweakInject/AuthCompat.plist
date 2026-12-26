@@ -11,6 +11,7 @@
 			<string>com.apple.weather</string>
 			<string>com.apple.stocks</string>
 			<string>com.apple.Music</string>
+			<string>com.apple.findmy</string>
 			<string>com.apple.purplebuddy</string>
 		</array>
 		<key>Executables</key>
@@ -31,6 +32,7 @@
 			<string>ind</string>
 			<string>familycircled</string>
 			<string>fmfd</string>
+			<string>FindMy</string>
 			<string>identityservicesd</string>
 			<string>mobileactivationd</string>
 			<string>appstored</string>
